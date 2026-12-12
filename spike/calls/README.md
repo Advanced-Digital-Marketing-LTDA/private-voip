@@ -28,7 +28,7 @@ npm ci
 npm test
 ```
 
-The Android app is built by CI (`.github/workflows/calls-spike.yml`); the debug APK is the `calls-spike-debug-apk` artifact on the workflow run.
+To build the Android app, see [Build and install the app from your computer](#build-and-install-the-app-from-your-computer). CI (`.github/workflows/calls-spike.yml`) builds it too.
 
 ## Step 2: everything that changes outside this repo
 
@@ -94,12 +94,41 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
 - `callserver` may only publish to `up*` topics; `phone` may only read `up*` topics.
 - `behind-proxy: true`, cache kept 2 minutes so a stale ring isn't delivered late.
 
-### Phone
+### Phone (GrapheneOS, no Google Play)
 
-1. Install **ntfy** (F-Droid or Play). Settings → Default server `https://NTFY`; Settings → Manage users → add `https://NTFY`, user `phone`, its password.
-2. Install the spike APK from the CI artifact (allow installs from the file manager or browser you use).
+The app uses no Google Play services and no Firebase at build time or run time:
+
+- Wake-up comes only from UnifiedPush through your ntfy server. There is no FCM code or dependency.
+- The Twilio Voice Android SDK 6.11.1 declares no Firebase or Play services dependency (its only dependencies are `androidx.annotation` and `relinker`). FCM is only needed for Twilio's own incoming-call push (`Voice.register`), which this app never calls: it places an outbound `Voice.connect` into the conference after the ntfy wake-up.
+- The UnifiedPush connector only checks whether Play services is installed so it can skip its embedded FCM option; it doesn't depend on it.
+
+GrapheneOS notes (from GrapheneOS's FAQ):
+
+- Apps that keep a connection open run a foreground service, shown as a persistent notification, and need a battery optimization exception to work while the phone is idle. That is how the ntfy app receives the wake-up, so turn on ntfy's instant delivery and give ntfy the battery exception.
+- Keep the **Network** permission on for both ntfy and Calls spike. GrapheneOS asks about it at install; with it off, the app sees no network.
+- If Calls spike crashes when you answer, turn on **Exploit protection compatibility mode** for it (Settings → Apps → Calls spike). The Twilio SDK ships native WebRTC code, and GrapheneOS's hardened memory allocator can trip on native code. This hasn't been tried on your phone yet.
+
+Steps:
+
+1. Install **ntfy** from F-Droid. Settings → Default server `https://NTFY`; Settings → Manage users → add `https://NTFY`, user `phone`, its password. Settings → Apps → ntfy → App battery usage → Unrestricted.
+2. Build and install Calls spike from your computer (next section).
 3. Open **Calls spike**: server URL `https://CALLS`, device secret, ring timeout, then **Save and register**. Pick ntfy if asked.
 4. Fix every `FIX` line under Readiness: notifications, microphone, full-screen calls, battery optimization off for the spike app and for ntfy.
+
+## Build and install the app from your computer
+
+Needs JDK 17 or newer and the Android SDK with platform 36 and build tools 36 (Android Studio installs both; so do the command-line tools with `sdkmanager "platforms;android-36" "build-tools;36.0.0"`). Gradle downloads the Android build plugin and AndroidX libraries from Google's Maven repository and the Twilio and UnifiedPush libraries from Maven Central. That is build-time only; nothing from Google runs on the phone.
+
+```sh
+cd spike/calls/android
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # your Android SDK path
+./gradlew assembleDebug
+```
+
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. Install it either way:
+
+- **USB:** on the phone, Settings → About phone → tap Build number 7 times, then Settings → System → Developer options → USB debugging on. Connect the phone, then `./gradlew installDebug` (or `adb install -r app/build/outputs/apk/debug/app-debug.apk`).
+- **File:** copy the APK to the phone and open it from Files; allow Files to install unknown apps when asked.
 
 ## Test plan
 
