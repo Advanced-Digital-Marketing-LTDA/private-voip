@@ -39,6 +39,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          # Only PRs run this workflow, so a read-only cache never fills and every run
+          # downloads every dependency again, which hits Maven Central's rate limit (429).
+          cache-read-only: false
       - run: ./gradlew --no-daemon assembleDebug lintDebug
       - uses: actions/upload-artifact@v5
         with:
