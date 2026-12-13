@@ -68,6 +68,7 @@ class CallService : Service() {
     private var pushAt = 0L
     private var ringtone: Ringtone? = null
     private var voiceCall: Call? = null
+    private var answerJob: Job? = null
     private var telecomAnswered = false
     private val timeout = Runnable { onTimeout() }
 
@@ -201,7 +202,7 @@ class CallService : Service() {
         )
         if (!telecomAnswered) telecomCommands.trySend(TelecomCommand.Answer)
         val api = Prefs(this).api()
-        scope.launch {
+        answerJob = scope.launch {
             val token = try {
                 withContext(Dispatchers.IO) { api.token() }
             } catch (e: Exception) {
@@ -209,6 +210,7 @@ class CallService : Service() {
                 finish(DisconnectCause.ERROR)
                 return@launch
             }
+            if (state != State.ANSWERING) return@launch
             report("token_received", null)
             val options = ConnectOptions.Builder(token).params(mapOf("callId" to callId)).build()
             voiceCall = Voice.connect(this@CallService, options, voiceListener)
@@ -224,6 +226,10 @@ class CallService : Service() {
         override fun onRinging(call: Call) {}
 
         override fun onConnected(call: Call) {
+            if (state != State.ANSWERING) {
+                call.disconnect()
+                return
+            }
             state = State.CONNECTED
             report("connected", null)
             ServiceCompat.startForeground(
@@ -247,6 +253,12 @@ class CallService : Service() {
     private fun decline() {
         if (state != State.RINGING) return
         report("declined", null)
+        tellServerDeclined()
+        finish(DisconnectCause.REJECTED)
+    }
+
+    /** Ends the caller's leg now instead of leaving them on ringback until the server's timeout. */
+    private fun tellServerDeclined() {
         val api = Prefs(this).api()
         val id = callId
         thread(name = "decline") {
@@ -256,12 +268,17 @@ class CallService : Service() {
                 Log.w(TAG, "Decline failed: ${e.message}")
             }
         }
-        finish(DisconnectCause.REJECTED)
     }
 
     private fun hangUp() {
         val call = voiceCall
-        if (call != null) call.disconnect() else finish(DisconnectCause.LOCAL)
+        if (call != null) {
+            call.disconnect()
+            return
+        }
+        // Hung up before joining the conference: the server still counts the call as ringing.
+        if (state == State.ANSWERING) tellServerDeclined()
+        finish(DisconnectCause.LOCAL)
     }
 
     private fun remoteCancel(id: String) {
@@ -277,6 +294,10 @@ class CallService : Service() {
     }
 
     private fun onTelecomDisconnect() {
+        if (state == State.RINGING) {
+            report("declined", "telecom")
+            tellServerDeclined()
+        }
         voiceCall?.disconnect()
         if (state != State.ENDED) finish(null)
     }
@@ -286,6 +307,7 @@ class CallService : Service() {
         if (state == State.ENDED) return
         state = State.ENDED
         handler.removeCallbacks(timeout)
+        answerJob?.cancel()
         stopRingtone()
         if (cause != null) telecomCommands.trySend(TelecomCommand.Disconnect(cause))
         telecomCommands.close()
