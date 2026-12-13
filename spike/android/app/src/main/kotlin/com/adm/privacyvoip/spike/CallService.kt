@@ -162,22 +162,26 @@ class CallService : Service() {
             callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
             callCapabilities = 0,
         )
+        // Registration can finish after this call ended and a new ring reused the service: stay bound to this call.
+        val id = callId
+        val commands = telecomCommands
         scope.launch {
             try {
                 CallsManager(this@CallService).addCall(
                     attributes,
                     onAnswer = { _ ->
                         withContext(Dispatchers.Main) {
-                            telecomAnswered = true
-                            answer()
+                            if (id == callId) {
+                                telecomAnswered = true
+                                answer()
+                            }
                         }
                     },
-                    onDisconnect = { _ -> withContext(Dispatchers.Main) { onTelecomDisconnect() } },
+                    onDisconnect = { _ -> withContext(Dispatchers.Main) { if (id == callId) onTelecomDisconnect() } },
                     onSetActive = {},
                     onSetInactive = {},
                 ) {
-                    report("telecom_added", null)
-                    val commands = telecomCommands
+                    if (id == callId) report("telecom_added", null)
                     launch {
                         for (command in commands) {
                             when (command) {
@@ -191,7 +195,7 @@ class CallService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                report("error", "telecom: ${e.message}")
+                if (id == callId) report("error", "telecom: ${e.message}")
             }
         }
     }
@@ -290,13 +294,13 @@ class CallService : Service() {
     }
 
     private fun hangUp() {
+        // Not connected yet: the server still counts the call as ringing, and refuses this once the leg has joined.
+        if (state == State.ANSWERING) tellServerDeclined()
         val call = voiceCall
         if (call != null) {
             call.disconnect()
             return
         }
-        // Hung up before joining the conference: the server still counts the call as ringing.
-        if (state == State.ANSWERING) tellServerDeclined()
         finish(DisconnectCause.LOCAL)
     }
 
@@ -313,8 +317,8 @@ class CallService : Service() {
     }
 
     private fun onTelecomDisconnect() {
-        // Before the conference leg exists the server still counts the call as ringing.
-        if (state == State.RINGING || (state == State.ANSWERING && voiceCall == null)) {
+        // Until the app leg connects the server still counts the call as ringing; it refuses this once the leg has joined.
+        if (state == State.RINGING || state == State.ANSWERING) {
             report("declined", "telecom")
             tellServerDeclined()
         }
