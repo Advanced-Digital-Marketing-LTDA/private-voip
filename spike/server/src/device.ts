@@ -50,7 +50,7 @@ export function parseDevice(body: unknown, ntfyOrigin: string): Device {
     throw new DeviceError("endpoint must be an up* topic on the configured ntfy server");
   }
   const key = base64urlBytes(p256dh, "p256dh");
-  if (key.length !== 65 || key[0] !== 0x04) {
+  if (key.length !== 65 || key[0] !== 0x04 || !isP256Point(key)) {
     throw new DeviceError("p256dh must be an uncompressed P-256 public key");
   }
   if (base64urlBytes(auth, "auth").length !== 16) {

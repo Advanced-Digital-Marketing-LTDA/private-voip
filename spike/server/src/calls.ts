@@ -177,7 +177,7 @@ export class CallBook {
     record.cancelTimer();
     record.state = state;
     this.#deps.log({ event: `call_${state}`, id: record.id, ms: this.#elapsed(record), ringMs: record.ringMs });
-    if (state === "never") {
+    if (state !== "answered") {
       this.#deps.setTimer(ENDED_CALL_RETENTION_MS, () => {
         this.#byId.delete(record.id);
         this.#bySid.delete(record.callSid);
