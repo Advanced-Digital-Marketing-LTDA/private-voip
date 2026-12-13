@@ -177,7 +177,7 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       if (!calls.join(id, single(params, "CallSid"))) {
         return sendXml(res, twiml.hangup());
       }
-      return sendXml(res, twiml.appConference(id));
+      return sendXml(res, twiml.appConference(id, `${config.publicBaseUrl}/twilio/voice/conference`));
     }
 
     if (path.startsWith("/app/")) {

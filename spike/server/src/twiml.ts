@@ -10,7 +10,7 @@ export function hangup(): string {
 
 /**
  * Caller waits muted in the conference, hearing ringback, until the app joins.
- * The caller is the first participant, so its statusCallback is the one Twilio uses for the conference.
+ * Twilio keeps the statusCallback of whichever leg enters first, so both legs set the same one.
  */
 export function callerConference(conferenceName: string, waitUrl: string, statusCallbackUrl: string): string {
   const response = new VoiceResponse();
@@ -34,13 +34,16 @@ export function callerConference(conferenceName: string, waitUrl: string, status
 }
 
 /** The app's leg starts the conference; either side leaving ends it. */
-export function appConference(conferenceName: string): string {
+export function appConference(conferenceName: string, statusCallbackUrl: string): string {
   const response = new VoiceResponse();
   const dial = response.dial();
   dial.conference(
     {
       startConferenceOnEnter: true,
       endConferenceOnExit: true,
+      statusCallback: statusCallbackUrl,
+      statusCallbackEvent: ["join", "leave"],
+      statusCallbackMethod: "POST",
       maxParticipants: 2,
       record: "do-not-record",
       beep: "false",

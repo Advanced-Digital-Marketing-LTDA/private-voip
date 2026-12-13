@@ -165,6 +165,8 @@ test("full ring: caller waits muted, app joins once, events are timed", async ()
   const join = await twilioPost("/twilio/voice/client", client);
   const joinXml = await join.text();
   assert.match(joinXml, /startConferenceOnEnter="true"/);
+  assert.match(joinXml, /statusCallback="https:\/\/calls\.test\/twilio\/voice\/conference"/);
+  assert.match(joinXml, /statusCallbackEvent="join leave"/);
   assert.match(joinXml, new RegExp(`>${id}</Conference>`));
   assert.match(await (await twilioPost("/twilio/voice/client", { ...client, CallSid: "CA-app2" })).text(), /<Hangup\/>/);
   assert.equal((await twilioPost("/twilio/voice/client", { ...client, From: "client:someone" })).status, 403);
