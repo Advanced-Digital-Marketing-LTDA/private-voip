@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.adm.privacyvoip.spike"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.adm.privacyvoip.spike"

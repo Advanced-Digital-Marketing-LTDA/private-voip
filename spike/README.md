@@ -117,7 +117,7 @@ Steps:
 
 ## Build and install the app from your computer
 
-Needs JDK 17 or newer and the Android SDK with platform 36 and build tools 36 (Android Studio installs both; so do the command-line tools with `sdkmanager "platforms;android-36" "build-tools;36.0.0"`). Gradle downloads the Android build plugin and AndroidX libraries from Google's Maven repository and the Twilio and UnifiedPush libraries from Maven Central. That is build-time only; nothing from Google runs on the phone.
+Needs JDK 17 or newer and the Android SDK with platform 37 and build tools 36 (Android Studio installs both; so do the command-line tools with `sdkmanager "platforms;android-37" "build-tools;36.0.0"`). Gradle downloads the Android build plugin and AndroidX libraries from Google's Maven repository and the Twilio and UnifiedPush libraries from Maven Central. That is build-time only; nothing from Google runs on the phone.
 
 ```sh
 cd spike/android
