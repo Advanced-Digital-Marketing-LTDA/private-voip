@@ -20,7 +20,7 @@ const rest = twilio(config.twilioApiKeySid, config.twilioApiKeySecret, { account
 const calls = new CallBook({
   now: () => Date.now(),
   setTimer: (ms, fn) => {
-    const timer = setTimeout(fn, ms);
+    const timer = setTimeout(fn, ms).unref();
     return () => clearTimeout(timer);
   },
   newId: () => randomUUID(),

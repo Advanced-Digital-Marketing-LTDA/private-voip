@@ -1,3 +1,4 @@
+import { ECDH } from "node:crypto";
 export interface Device {
   readonly endpoint: string;
   readonly p256dh: string;
@@ -9,6 +10,16 @@ export const MIN_RING_TIMEOUT_SECONDS = 5;
 export const MAX_RING_TIMEOUT_SECONDS = 60;
 
 export class DeviceError extends Error {}
+
+/** Web Push encryption fails on a point that isn't on the curve, so check it here. */
+function isP256Point(key: Buffer): boolean {
+  try {
+    ECDH.convertKey(key, "prime256v1", undefined, undefined, "uncompressed");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function base64urlBytes(value: unknown, name: string): Buffer {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) {
@@ -39,7 +50,7 @@ export function parseDevice(body: unknown, ntfyOrigin: string): Device {
     throw new DeviceError("endpoint must be an up* topic on the configured ntfy server");
   }
   const key = base64urlBytes(p256dh, "p256dh");
-  if (key.length !== 65 || key[0] !== 0x04) {
+  if (key.length !== 65 || key[0] !== 0x04 || !isP256Point(key)) {
     throw new DeviceError("p256dh must be an uncompressed P-256 public key");
   }
   if (base64urlBytes(auth, "auth").length !== 16) {

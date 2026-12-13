@@ -50,6 +50,9 @@ interface CallRecord {
   cancelTimer: () => void;
 }
 
+/** How long an ended call is kept, so Twilio's retries of its webhook still find it. */
+export const ENDED_CALL_RETENTION_MS = 10 * 60 * 1000;
+
 export type IncomingResult = { readonly kind: "conference"; readonly id: string } | { readonly kind: "hangup" };
 
 /**
@@ -174,6 +177,12 @@ export class CallBook {
     record.cancelTimer();
     record.state = state;
     this.#deps.log({ event: `call_${state}`, id: record.id, ms: this.#elapsed(record), ringMs: record.ringMs });
+    if (state !== "answered") {
+      this.#deps.setTimer(ENDED_CALL_RETENTION_MS, () => {
+        this.#byId.delete(record.id);
+        this.#bySid.delete(record.callSid);
+      });
+    }
   }
 
   #cancelPush(record: CallRecord): void {

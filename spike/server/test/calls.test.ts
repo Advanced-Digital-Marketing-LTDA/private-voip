@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CallBook, type CallDeps, type PushPayload } from "../src/calls.js";
+import { CallBook, type CallDeps, ENDED_CALL_RETENTION_MS, type PushPayload } from "../src/calls.js";
 import type { Device } from "../src/device.js";
 import { device } from "./helpers.js";
 
@@ -182,4 +182,24 @@ test("timing log never contains the caller number", async () => {
   await h.flush();
   assert.ok(h.logs.length > 0);
   assert.ok(!JSON.stringify(h.logs).includes("+15550001111"));
+});
+
+test("an ended call is kept for webhook retries, then forgotten with its caller number", () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  assert.equal(h.book.join("call-1"), true);
+  h.book.callerStatus("CA1", "completed");
+  h.advance(ENDED_CALL_RETENTION_MS - 1);
+  assert.deepEqual(h.book.incoming("CA1", "+15550001111", device()), { kind: "hangup" });
+  assert.equal(h.book.view("call-1")?.state, "ended");
+  h.advance(1);
+  assert.equal(h.book.view("call-1"), null);
+});
+
+test("an answered call is not forgotten while it is still in progress", () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.book.join("call-1");
+  h.advance(ENDED_CALL_RETENTION_MS * 3);
+  assert.equal(h.book.view("call-1")?.state, "answered");
 });

@@ -305,7 +305,8 @@ class CallService : Service() {
     }
 
     private fun onTelecomDisconnect() {
-        if (state == State.RINGING) {
+        // Before the conference leg exists the server still counts the call as ringing.
+        if (state == State.RINGING || (state == State.ANSWERING && voiceCall == null)) {
             report("declined", "telecom")
             tellServerDeclined()
         }

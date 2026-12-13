@@ -40,7 +40,7 @@ before(async () => {
   const calls = new CallBook({
     now: () => Date.now(),
     setTimer: (ms, fn) => {
-      const t = setTimeout(fn, ms);
+      const t = setTimeout(fn, ms).unref();
       return () => clearTimeout(t);
     },
     newId: () => `id-${++ids}`,
