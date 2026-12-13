@@ -234,12 +234,14 @@ class CallService : Service() {
             if (state != State.ANSWERING) return@launch
             report("token_received", null)
             val options = ConnectOptions.Builder(token).params(mapOf("callId" to callId)).build()
-            voiceCall = Voice.connect(this@CallService, options, voiceListener)
+            voiceCall = Voice.connect(this@CallService, options, voiceListener(callId))
         }
     }
 
-    private val voiceListener = object : Call.Listener {
+    /** Bound to [id]: an SDK callback that arrives after a newer ring reused the service leaves the newer call alone. */
+    private fun voiceListener(id: String) = object : Call.Listener {
         override fun onConnectFailure(call: Call, callException: CallException) {
+            if (id != callId) return
             report("error", "connect failed ${callException.errorCode}: ${callException.message}")
             // The server refuses this once the app leg was let into the conference; before that it ends the caller's wait.
             tellServerDeclined()
@@ -249,7 +251,7 @@ class CallService : Service() {
         override fun onRinging(call: Call) {}
 
         override fun onConnected(call: Call) {
-            if (state != State.ANSWERING) {
+            if (id != callId || state != State.ANSWERING) {
                 call.disconnect()
                 return
             }
@@ -268,6 +270,7 @@ class CallService : Service() {
         override fun onReconnected(call: Call) {}
 
         override fun onDisconnected(call: Call, callException: CallException?) {
+            if (id != callId) return
             if (callException != null) report("error", "disconnected ${callException.errorCode}: ${callException.message}")
             finish(if (callException == null) DisconnectCause.REMOTE else DisconnectCause.ERROR)
         }
