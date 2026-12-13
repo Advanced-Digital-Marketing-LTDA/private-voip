@@ -39,7 +39,9 @@ function readBody(req: IncomingMessage): Promise<string> {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
         reject(new HttpError(413, "body too large"));
-        req.destroy();
+        // Drain the rest instead of destroying the socket, so the 413 answer can still be sent.
+        req.removeAllListeners("data");
+        req.resume();
         return;
       }
       chunks.push(chunk);

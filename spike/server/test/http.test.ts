@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -33,9 +33,10 @@ let base: string;
 const pushes: PushPayload[] = [];
 const ended: string[] = [];
 let ids = 0;
+let dataDir: string;
 
 before(async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "spike-"));
+  dataDir = await mkdtemp(join(tmpdir(), "spike-"));
   const store = new DeviceStore(dataDir, config.ntfyBaseUrl);
   const calls = new CallBook({
     now: () => Date.now(),
@@ -59,9 +60,10 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
-after(() => {
+after(async () => {
   server.closeAllConnections();
   server.close();
+  await rm(dataDir, { recursive: true, force: true });
 });
 
 function twilioPost(path: string, params: Record<string, string>, signWith = config.twilioSharedKeySecret) {
@@ -95,6 +97,11 @@ test("webhooks with a bad signature or another account are refused", async () =>
   assert.equal((await twilioPost("/twilio/voice/incoming", incoming("CA0"), "wrong")).status, 403);
   assert.equal((await twilioPost("/twilio/voice/incoming", { ...incoming("CA0"), AccountSid: `AC${"f".repeat(32)}` })).status, 403);
   assert.equal((await twilioPost("/twilio/voice/incoming", { ...incoming("CA0"), To: "+15550009999" })).status, 403);
+});
+
+test("an oversized body gets a 413 answer", async () => {
+  const res = await app("/app/device", { method: "PUT", body: { pad: "x".repeat(20 * 1024) } });
+  assert.equal(res.status, 413);
 });
 
 test("before the app registers, an incoming call hangs up", async () => {
