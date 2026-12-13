@@ -1,0 +1,50 @@
+# Throwaway calls spike (PHONE-1). Two services: the call server and a private ntfy.
+# Every ${...} value is set in Coolify's environment variables; nothing here is a secret.
+services:
+  calls:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID}
+      TWILIO_API_KEY_SID: ${TWILIO_API_KEY_SID}
+      TWILIO_API_KEY_SECRET: ${TWILIO_API_KEY_SECRET}
+      TWILIO_TWIML_APP_SID: ${TWILIO_TWIML_APP_SID}
+      TWILIO_WEBHOOK_SHARED_KEY_SID: ${TWILIO_WEBHOOK_SHARED_KEY_SID}
+      TWILIO_WEBHOOK_SHARED_KEY_SECRET: ${TWILIO_WEBHOOK_SHARED_KEY_SECRET}
+      TWILIO_NUMBER: "+14632989623"
+      DEVICE_SECRET: ${DEVICE_SECRET}
+      NTFY_BASE_URL: ${NTFY_BASE_URL}
+      NTFY_PUBLISH_USER: callserver
+      NTFY_PUBLISH_PASSWORD: ${NTFY_PUBLISH_PASSWORD}
+    volumes:
+      - calls-data:/data
+    expose:
+      - "3000"
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL}
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: "2m"
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      # bcrypt hashes from `ntfy user hash`; '$' must be written as '$$'.
+      NTFY_AUTH_USERS: callserver:${NTFY_CALLSERVER_HASH}:user,phone:${NTFY_PHONE_HASH}:user
+      # The call server may only publish to UnifiedPush topics; the phone may only read them.
+      NTFY_AUTH_ACCESS: callserver:up*:wo,phone:up*:ro
+    volumes:
+      - ntfy-data:/var/lib/ntfy
+    expose:
+      - "80"
+
+volumes:
+  calls-data:
+  ntfy-data:
