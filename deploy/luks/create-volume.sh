@@ -46,6 +46,9 @@ chattr +i "$MOUNT"
 mount "/dev/mapper/$MAPPER" "$MOUNT"
 chmod 700 "$MOUNT"
 mkdir "$MOUNT/postgres" "$MOUNT/ntfy"
+# Postgres runs as the postgres user of its Alpine image, uid and gid 70.
+chown 70:70 "$MOUNT/postgres"
+chmod 700 "$MOUNT/postgres"
 touch "$MARKER"
 
 echo "encrypted volume ready: $CONTAINER, open as /dev/mapper/$MAPPER, mounted on $MOUNT"
