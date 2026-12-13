@@ -2,7 +2,7 @@
 
 Throwaway test: does the Android phone ring within 15 seconds when a call reaches +14632989623 while the app is closed and the phone is locked?
 
-Nothing here is production code. Delete `spike/calls/` once the result is recorded.
+Nothing here is production code. Delete `spike/` once the result is recorded.
 
 ## How it works
 
@@ -23,12 +23,12 @@ Every step is timed against the moment the call reached the server and written t
 ## Run the tests
 
 ```sh
-cd spike/calls/server
+cd spike/server
 npm ci
 npm test
 ```
 
-To build the Android app, see [Build and install the app from your computer](#build-and-install-the-app-from-your-computer). CI (`.github/workflows/calls-spike.yml`) builds it too.
+To build the Android app, see [Build and install the app from your computer](#build-and-install-the-app-from-your-computer). CI (`.github/workflows/spike.yml`) builds it too.
 
 ## Step 2: everything that changes outside this repo
 
@@ -68,7 +68,7 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
 
 ### Coolify (Contabo)
 
-1. New resource → Docker Compose, from the `private-voip` repo, branch of this PR, base directory `/spike/calls`, compose file `docker-compose.yml`.
+1. New resource → Docker Compose, from the `private-voip` repo, branch of this PR, base directory `/spike`, compose file `docker-compose.yml`.
 2. Domains: service `calls` → `https://CALLS` (port 3000); service `ntfy` → `https://NTFY` (port 80). The compose file publishes no host ports; only Coolify's proxy reaches them.
 3. Environment variables:
 
@@ -120,7 +120,7 @@ Steps:
 Needs JDK 17 or newer and the Android SDK with platform 36 and build tools 36 (Android Studio installs both; so do the command-line tools with `sdkmanager "platforms;android-36" "build-tools;36.0.0"`). Gradle downloads the Android build plugin and AndroidX libraries from Google's Maven repository and the Twilio and UnifiedPush libraries from Maven Central. That is build-time only; nothing from Google runs on the phone.
 
 ```sh
-cd spike/calls/android
+cd spike/android
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # your Android SDK path
 ./gradlew assembleDebug
 ```

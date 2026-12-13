@@ -1,11 +1,11 @@
-name: calls-spike
+name: spike
 
 on:
   pull_request:
-    paths: ["spike/calls/**", ".github/workflows/calls-spike.yml"]
+    paths: ["spike/**", ".github/workflows/spike.yml"]
   push:
     branches: [main]
-    paths: ["spike/calls/**", ".github/workflows/calls-spike.yml"]
+    paths: ["spike/**", ".github/workflows/spike.yml"]
 
 permissions:
   contents: read
@@ -15,14 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: spike/calls/server
+        working-directory: spike/server
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: "26"
           cache: npm
-          cache-dependency-path: spike/calls/server/package-lock.json
+          cache-dependency-path: spike/server/package-lock.json
       - run: npm ci
       - run: npm test
       - run: docker build -t calls-spike-server .
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: spike/calls/android
+        working-directory: spike/android
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -43,5 +43,5 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: calls-spike-debug-apk
-          path: spike/calls/android/app/build/outputs/apk/debug/app-debug.apk
+          path: spike/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
