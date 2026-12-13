@@ -243,7 +243,7 @@ class CallService : Service() {
         override fun onConnectFailure(call: Call, callException: CallException) {
             if (id != callId) return
             report("error", "connect failed ${callException.errorCode}: ${callException.message}")
-            // The server refuses this once the app leg was let into the conference; before that it ends the caller's wait.
+            // The server refuses this once the app leg is in the conference; before that it ends the caller's wait.
             tellServerDeclined()
             finish(DisconnectCause.ERROR)
         }

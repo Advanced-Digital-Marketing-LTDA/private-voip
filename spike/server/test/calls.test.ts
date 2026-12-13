@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CallBook, type CallDeps, ENDED_CALL_RETENTION_MS, type PushPayload } from "../src/calls.js";
+import { CallBook, type CallDeps, ENDED_CALL_RETENTION_MS, JOIN_TIMEOUT_MS, type PushPayload } from "../src/calls.js";
 import type { Device } from "../src/device.js";
 import { device } from "./helpers.js";
 
@@ -89,7 +89,8 @@ test("answering before the timeout stops the timer and the call is not ended", a
   const h = harness();
   h.book.incoming("CA1", "+15550001111", device());
   h.advance(5_000);
-  assert.equal(h.book.join("call-1"), true);
+  assert.equal(h.book.join("call-1", "CAapp"), true);
+  h.book.conferenceEvent("call-1", "participant-join", "CAapp");
   h.advance(60_000);
   await h.flush();
   assert.deepEqual(h.ended, []);
@@ -99,12 +100,13 @@ test("answering before the timeout stops the timer and the call is not ended", a
 test("first join wins; a second join and a join after the timeout are refused", () => {
   const h = harness();
   h.book.incoming("CA1", "+15550001111", device());
-  assert.equal(h.book.join("call-1"), true);
-  assert.equal(h.book.join("call-1"), false);
+  assert.equal(h.book.join("call-1", "CAapp"), true);
+  assert.equal(h.book.join("call-1", "CAother"), false);
+  assert.equal(h.book.join("call-1", "CAapp"), true, "a retry of the same leg's request is let in");
   h.book.incoming("CA2", "+15550001111", device());
   h.advance(15_000);
-  assert.equal(h.book.join("call-2"), false);
-  assert.equal(h.book.join("nope"), false);
+  assert.equal(h.book.join("call-2", "CAapp2"), false);
+  assert.equal(h.book.join("nope", "CAapp3"), false);
 });
 
 test("caller hanging up while ringing cancels the ring and stops the timer", async () => {
@@ -131,7 +133,7 @@ test("decline ends the call once", async () => {
   h.book.incoming("CA1", "+15550001111", device());
   assert.equal(h.book.decline("call-1"), true);
   assert.equal(h.book.decline("call-1"), false);
-  assert.equal(h.book.join("call-1"), false);
+  assert.equal(h.book.join("call-1", "CAapp"), false);
   await h.flush();
   assert.deepEqual(h.ended, ["CA1"]);
 });
@@ -187,7 +189,8 @@ test("timing log never contains the caller number", async () => {
 test("an ended call is kept for webhook retries, then forgotten with its caller number", () => {
   const h = harness();
   h.book.incoming("CA1", "+15550001111", device());
-  assert.equal(h.book.join("call-1"), true);
+  assert.equal(h.book.join("call-1", "CAapp"), true);
+  h.book.conferenceEvent("call-1", "participant-join", "CAapp");
   h.book.callerStatus("CA1", "completed");
   h.advance(ENDED_CALL_RETENTION_MS - 1);
   assert.deepEqual(h.book.incoming("CA1", "+15550001111", device()), { kind: "hangup" });
@@ -199,7 +202,73 @@ test("an ended call is kept for webhook retries, then forgotten with its caller 
 test("an answered call is not forgotten while it is still in progress", () => {
   const h = harness();
   h.book.incoming("CA1", "+15550001111", device());
-  h.book.join("call-1");
+  h.book.join("call-1", "CAapp");
+  h.book.conferenceEvent("call-1", "participant-join", "CAapp");
   h.advance(ENDED_CALL_RETENTION_MS * 3);
   assert.equal(h.book.view("call-1")?.state, "answered");
+});
+
+test("a call counts as answered only when Twilio reports the app leg in the conference", async () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device({ ringTimeoutSeconds: 15 }));
+  h.advance(5_000);
+  h.book.join("call-1", "CAapp");
+  assert.equal(h.book.view("call-1")?.state, "joining");
+  h.book.conferenceEvent("call-1", "participant-join", "CA1");
+  assert.equal(h.book.view("call-1")?.state, "joining", "the caller's own join changes nothing");
+  h.advance(JOIN_TIMEOUT_MS - 1);
+  h.book.conferenceEvent("call-1", "participant-join", "CAapp");
+  assert.equal(h.book.view("call-1")?.state, "answered");
+  h.advance(60_000);
+  await h.flush();
+  assert.deepEqual(h.ended, []);
+});
+
+test("an app leg that never reaches the conference ends both legs at the join timeout", async () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.book.join("call-1", "CAapp");
+  h.advance(JOIN_TIMEOUT_MS - 1);
+  await h.flush();
+  assert.deepEqual(h.ended, []);
+  h.advance(1);
+  await h.flush();
+  assert.equal(h.book.view("call-1")?.state, "join_failed");
+  assert.deepEqual(h.ended, ["CA1", "CAapp"]);
+  h.book.conferenceEvent("call-1", "participant-join", "CAapp");
+  assert.equal(h.book.view("call-1")?.state, "join_failed");
+});
+
+test("the app leg leaving before it joined ends both legs", async () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.book.join("call-1", "CAapp");
+  h.book.conferenceEvent("call-1", "participant-leave", "CAapp");
+  await h.flush();
+  assert.equal(h.book.view("call-1")?.state, "join_failed");
+  assert.deepEqual(h.ended, ["CA1", "CAapp"]);
+});
+
+test("a decline while joining ends both legs; after the join it is refused", async () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.book.join("call-1", "CAapp");
+  assert.equal(h.book.decline("call-1"), true);
+  await h.flush();
+  assert.deepEqual(h.ended, ["CA1", "CAapp"]);
+  h.book.incoming("CA2", "+15550001111", device());
+  h.book.join("call-2", "CAapp2");
+  h.book.conferenceEvent("call-2", "participant-join", "CAapp2");
+  assert.equal(h.book.decline("call-2"), false);
+});
+
+test("the caller hanging up while the app joins ends the app leg", async () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.book.join("call-1", "CAapp");
+  h.book.callerStatus("CA1", "completed");
+  h.advance(JOIN_TIMEOUT_MS);
+  await h.flush();
+  assert.equal(h.book.view("call-1")?.state, "caller_hung_up");
+  assert.deepEqual(h.ended, ["CAapp"]);
 });

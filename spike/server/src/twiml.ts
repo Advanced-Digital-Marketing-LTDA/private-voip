@@ -8,8 +8,11 @@ export function hangup(): string {
   return response.toString();
 }
 
-/** Caller waits muted in the conference, hearing ringback, until the app joins. */
-export function callerConference(conferenceName: string, waitUrl: string): string {
+/**
+ * Caller waits muted in the conference, hearing ringback, until the app joins.
+ * The caller is the first participant, so its statusCallback is the one Twilio uses for the conference.
+ */
+export function callerConference(conferenceName: string, waitUrl: string, statusCallbackUrl: string): string {
   const response = new VoiceResponse();
   const dial = response.dial();
   dial.conference(
@@ -18,6 +21,9 @@ export function callerConference(conferenceName: string, waitUrl: string): strin
       endConferenceOnExit: true,
       waitUrl,
       waitMethod: "POST",
+      statusCallback: statusCallbackUrl,
+      statusCallbackEvent: ["join", "leave"],
+      statusCallbackMethod: "POST",
       maxParticipants: 2,
       record: "do-not-record",
       beep: "false",

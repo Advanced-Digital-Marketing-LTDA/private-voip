@@ -145,6 +145,8 @@ test("full ring: caller waits muted, app joins once, events are timed", async ()
   assert.match(xml, /endConferenceOnExit="true"/);
   assert.match(xml, /record="do-not-record"/);
   assert.match(xml, /waitUrl="https:\/\/calls\.test\/twilio\/voice\/wait"/);
+  assert.match(xml, /statusCallback="https:\/\/calls\.test\/twilio\/voice\/conference"/);
+  assert.match(xml, /statusCallbackEvent="join leave"/);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(pushes.at(-1), { t: "ring", id, from: "+15550001111", ttlMs: 30_000 });
 
@@ -164,10 +166,17 @@ test("full ring: caller waits muted, app joins once, events are timed", async ()
   const joinXml = await join.text();
   assert.match(joinXml, /startConferenceOnEnter="true"/);
   assert.match(joinXml, new RegExp(`>${id}</Conference>`));
-  assert.match(await (await twilioPost("/twilio/voice/client", client)).text(), /<Hangup\/>/);
+  assert.match(await (await twilioPost("/twilio/voice/client", { ...client, CallSid: "CA-app2" })).text(), /<Hangup\/>/);
   assert.equal((await twilioPost("/twilio/voice/client", { ...client, From: "client:someone" })).status, 403);
+  const state = async () => ((await (await app(`/app/calls/${id}`)).json()) as { state: string; ringMs: number | null });
+  assert.equal((await state()).state, "joining");
 
-  const view = (await (await app(`/app/calls/${id}`)).json()) as { state: string; ringMs: number | null };
+  const conference = (event: string, callSid: string) =>
+    twilioPost("/twilio/voice/conference", { AccountSid: config.twilioAccountSid, FriendlyName: id, StatusCallbackEvent: event, CallSid: callSid });
+  assert.equal((await conference("participant-join", "CA-full")).status, 204);
+  assert.equal((await state()).state, "joining");
+  assert.equal((await conference("participant-join", "CA-app")).status, 204);
+  const view = await state();
   assert.equal(view.state, "answered");
   assert.equal(typeof view.ringMs, "number");
 });

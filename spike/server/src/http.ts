@@ -144,7 +144,10 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       if (result.kind === "hangup") {
         return sendXml(res, twiml.hangup());
       }
-      return sendXml(res, twiml.callerConference(result.id, `${config.publicBaseUrl}/twilio/voice/wait`));
+      return sendXml(
+        res,
+        twiml.callerConference(result.id, `${config.publicBaseUrl}/twilio/voice/wait`, `${config.publicBaseUrl}/twilio/voice/conference`),
+      );
     }
     if (method === "POST" && path === "/twilio/voice/wait") {
       await twilioParams(req);
@@ -155,13 +158,23 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       calls.callerStatus(single(params, "CallSid"), single(params, "CallStatus"));
       return send(res, 204, "text/plain", "");
     }
+    if (method === "POST" && path === "/twilio/voice/conference") {
+      const params = await twilioParams(req);
+      const callSid = params.CallSid;
+      calls.conferenceEvent(
+        single(params, "FriendlyName"),
+        single(params, "StatusCallbackEvent"),
+        typeof callSid === "string" ? callSid : undefined,
+      );
+      return send(res, 204, "text/plain", "");
+    }
     if (method === "POST" && path === "/twilio/voice/client") {
       const params = await twilioParams(req);
       if (single(params, "From") !== `client:${APP_IDENTITY}`) {
         throw new HttpError(403, "unknown client");
       }
       const id = single(params, "callId");
-      if (!calls.join(id)) {
+      if (!calls.join(id, single(params, "CallSid"))) {
         return sendXml(res, twiml.hangup());
       }
       return sendXml(res, twiml.appConference(id));

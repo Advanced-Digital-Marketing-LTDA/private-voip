@@ -1,6 +1,6 @@
 import type { Device } from "./device.js";
 
-export type CallState = "ringing" | "answered" | "missed" | "caller_hung_up" | "declined" | "push_failed" | "ended";
+export type CallState = "ringing" | "joining" | "answered" | "missed" | "caller_hung_up" | "declined" | "push_failed" | "join_failed" | "ended";
 
 export type PushPayload =
   | { readonly t: "ring"; readonly id: string; readonly from: string; readonly ttlMs: number }
@@ -47,17 +47,23 @@ interface CallRecord {
   readonly ringTimeoutMs: number;
   state: CallState;
   ringMs: number | null;
+  /** The app's Voice SDK leg, once it asked to join. */
+  appCallSid: string | null;
   cancelTimer: () => void;
 }
 
 /** How long an ended call is kept, so Twilio's retries of its webhook still find it. */
 export const ENDED_CALL_RETENTION_MS = 10 * 60 * 1000;
 
+/** How long the app leg has, after asking to join, to show up in the conference. */
+export const JOIN_TIMEOUT_MS = 10_000;
+
 export type IncomingResult = { readonly kind: "conference"; readonly id: string } | { readonly kind: "hangup" };
 
 /**
- * One record per inbound call. The first app leg to join wins; a timeout,
- * a decline, the caller hanging up or a failed wake-up ends the call.
+ * One record per inbound call. The first app leg to ask wins and the call counts
+ * as answered once Twilio reports that leg in the conference; a timeout, a decline,
+ * the caller hanging up, a failed wake-up or an app leg that never arrives ends it.
  */
 export class CallBook {
   readonly #deps: CallDeps;
@@ -71,7 +77,9 @@ export class CallBook {
   incoming(callSid: string, from: string, device: Device | null): IncomingResult {
     const known = this.#bySid.get(callSid);
     if (known !== undefined) {
-      return known.state === "ringing" || known.state === "answered" ? { kind: "conference", id: known.id } : { kind: "hangup" };
+      return known.state === "ringing" || known.state === "joining" || known.state === "answered"
+        ? { kind: "conference", id: known.id }
+        : { kind: "hangup" };
     }
     if (device === null) {
       this.#deps.log({ event: "no_device", callSid });
@@ -88,6 +96,7 @@ export class CallBook {
       ringTimeoutMs,
       state: "ringing",
       ringMs: null,
+      appCallSid: null,
       cancelTimer: () => {},
     };
     this.#byId.set(id, record);
@@ -107,24 +116,51 @@ export class CallBook {
     return { kind: "conference", id };
   }
 
-  /** The app's Voice SDK leg asks to join. Only a ringing call can be answered, once. */
-  join(id: string): boolean {
+  /**
+   * The app's Voice SDK leg asks to join. Only a ringing call can be taken, once; a retry
+   * of the same leg's request is let in again. The call counts as answered only when
+   * Twilio reports the leg in the conference ([conferenceEvent]).
+   */
+  join(id: string, appCallSid: string): boolean {
     const record = this.#byId.get(id);
+    if (record !== undefined && record.state === "joining" && record.appCallSid === appCallSid) {
+      return true;
+    }
     if (record === undefined || record.state !== "ringing") {
       this.#deps.log({ event: "join_refused", id, state: record?.state ?? "unknown" });
       return false;
     }
-    this.#finish(record, "answered");
+    record.cancelTimer();
+    record.state = "joining";
+    record.appCallSid = appCallSid;
+    record.cancelTimer = this.#deps.setTimer(JOIN_TIMEOUT_MS, () => this.#joinFailed(record, "timeout"));
+    this.#deps.log({ event: "call_joining", id, ms: this.#elapsed(record) });
     return true;
   }
 
+  /** Conference status callback: the app leg joining answers the call; leaving before that fails it. */
+  conferenceEvent(id: string, event: string, callSid: string | undefined): void {
+    const record = this.#byId.get(id);
+    if (record === undefined || record.state !== "joining" || callSid !== record.appCallSid) {
+      return;
+    }
+    if (event === "participant-join") {
+      this.#finish(record, "answered");
+    } else if (event === "participant-leave") {
+      this.#joinFailed(record, "app leg left");
+    }
+  }
+
+  /** The app gives up before its leg is in the conference. */
   decline(id: string): boolean {
     const record = this.#byId.get(id);
-    if (record === undefined || record.state !== "ringing") {
+    if (record === undefined || (record.state !== "ringing" && record.state !== "joining")) {
       return false;
     }
+    const appCallSid = record.appCallSid;
     this.#finish(record, "declined");
     this.#end(record);
+    this.#endApp(record, appCallSid);
     return true;
   }
 
@@ -137,6 +173,9 @@ export class CallBook {
     if (record.state === "ringing") {
       this.#finish(record, "caller_hung_up");
       this.#cancelPush(record);
+    } else if (record.state === "joining") {
+      this.#finish(record, "caller_hung_up");
+      this.#endApp(record, record.appCallSid);
     } else if (record.state === "answered") {
       this.#finish(record, "ended");
     }
@@ -173,6 +212,16 @@ export class CallBook {
     this.#end(record);
   }
 
+  #joinFailed(record: CallRecord, reason: string): void {
+    if (record.state !== "joining") {
+      return;
+    }
+    this.#deps.log({ event: "join_failed", id: record.id, reason });
+    this.#finish(record, "join_failed");
+    this.#end(record);
+    this.#endApp(record, record.appCallSid);
+  }
+
   #finish(record: CallRecord, state: CallState): void {
     record.cancelTimer();
     record.state = state;
@@ -194,6 +243,15 @@ export class CallBook {
   #end(record: CallRecord): void {
     this.#deps.endCall(record.callSid).catch((error: unknown) => {
       this.#deps.log({ event: "end_call_failed", id: record.id, error: String(error) });
+    });
+  }
+
+  #endApp(record: CallRecord, appCallSid: string | null): void {
+    if (appCallSid === null) {
+      return;
+    }
+    this.#deps.endCall(appCallSid).catch((error: unknown) => {
+      this.#deps.log({ event: "end_app_leg_failed", id: record.id, error: String(error) });
     });
   }
 
