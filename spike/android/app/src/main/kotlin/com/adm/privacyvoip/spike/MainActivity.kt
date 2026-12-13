@@ -33,7 +33,7 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         serverUrl = EditText(this).apply {
             hint = "Server URL, like https://calls.example.com"
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(prefs.serverUrl)
         }
         deviceSecret = EditText(this).apply {
