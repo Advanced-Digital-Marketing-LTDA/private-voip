@@ -68,7 +68,7 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
 
 ### Coolify (Contabo)
 
-1. New resource → Docker Compose, from the `privacy-voip` repo, branch of this PR, base directory `/spike/calls`, compose file `docker-compose.yml`.
+1. New resource → Docker Compose, from the `private-voip` repo, branch of this PR, base directory `/spike/calls`, compose file `docker-compose.yml`.
 2. Domains: service `calls` → `https://CALLS` (port 3000); service `ntfy` → `https://NTFY` (port 80). The compose file publishes no host ports; only Coolify's proxy reaches them.
 3. Environment variables:
 

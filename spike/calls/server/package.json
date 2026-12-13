@@ -1,5 +1,5 @@
 {
-  "name": "privacy-voip-calls-spike-server",
+  "name": "private-voip-calls-spike-server",
   "version": "0.0.0",
   "private": true,
   "description": "Throwaway calls spike (PHONE-1): Twilio conference + ntfy wake-up timing server",
