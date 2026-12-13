@@ -7,7 +7,7 @@ import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 
 /** Receives UnifiedPush events from the ntfy app. */
 class PushReceiverService : PushService() {
@@ -54,13 +54,15 @@ class PushReceiverService : PushService() {
 
     companion object {
         private const val TAG = "PushReceiver"
+        private val registrations = Executors.newSingleThreadExecutor()
 
         fun registerWithServer(prefs: Prefs) {
             val endpoint = prefs.endpoint ?: return
             val p256dh = prefs.p256dh ?: return
             val auth = prefs.auth ?: return
             val timeout = prefs.ringTimeoutSeconds
-            thread(name = "register") {
+            // One request at a time, in order, so an older registration can't land after a newer one.
+            registrations.execute {
                 prefs.registration = try {
                     prefs.api().putDevice(endpoint, p256dh, auth, timeout)
                     "Registered with the server, ring timeout $timeout s"
