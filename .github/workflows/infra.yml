@@ -1,0 +1,91 @@
+name: infra
+
+on:
+  pull_request:
+    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  config-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Config check on docker-compose.yml
+        run: node check-compose.mjs ../docker-compose.yml
+
+  database:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Build the images Coolify builds
+        run: |
+          docker build -t voip-postgres deploy/postgres
+          docker build -t voip-app server
+          docker build -t voip-checks -f tools/Dockerfile.checks .
+
+      - name: Start Postgres with the real init script, and a second one that trusts every login
+        run: |
+          docker run -d --name pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_PASSWORD=admin-pass -e POSTGRES_DB=voip \
+            -e "VOIP_OWNER_PASSWORD=own'er pass" -e VOIP_APP_PASSWORD=app-pass voip-postgres
+          docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
+          for c in pg pgtrust; do
+            # The init step runs a socket-only server, so wait until Postgres answers on TCP.
+            timeout 90 sh -c "until docker exec $c pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+          done
+
+      - name: Startup check tests
+        working-directory: server
+        env:
+          TEST_ADMIN_URL: postgres://postgres:admin-pass@127.0.0.1:55432/voip
+          TEST_APP_URL: postgres://voip_app:app-pass@127.0.0.1:55432/voip
+          TEST_OWNER_URL: postgres://voip_owner:own%27er%20pass@127.0.0.1:55432/voip
+          TEST_TRUST_ADMIN_URL: postgres://postgres:unused@127.0.0.1:55433/postgres
+        run: |
+          npm ci
+          npm test
+
+      - name: The app container refuses to start as a superuser and starts as voip_app
+        run: |
+          set +e
+          docker run --rm --network host -e PORT=3000 \
+            -e DATABASE_URL=postgres://postgres:admin-pass@127.0.0.1:55432/voip voip-app > refused.log 2>&1
+          code=$?
+          set -e
+          cat refused.log
+          [ "$code" = 1 ] && grep -q startup_refused refused.log
+
+          docker run -d --name app --network host -e PORT=3000 \
+            -e DATABASE_URL=postgres://voip_app:app-pass@127.0.0.1:55432/voip voip-app
+          timeout 30 sh -c 'until curl -fsS http://127.0.0.1:3000/healthz; do sleep 1; done'
+          docker logs app
+
+      - name: The checks image fails to build when docker-compose.yml publishes Postgres
+        run: |
+          sed -i 's|^    build: ./deploy/postgres$|    build: ./deploy/postgres\n    ports: ["5432:5432"]|' docker-compose.yml
+          grep -q '"5432:5432"' docker-compose.yml
+          if docker build -t voip-checks-bad -f tools/Dockerfile.checks .; then
+            echo "the checks image built although Postgres was published" >&2
+            exit 1
+          fi
+          git checkout docker-compose.yml

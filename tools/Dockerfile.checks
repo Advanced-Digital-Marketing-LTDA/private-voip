@@ -1,0 +1,8 @@
+# Built by Coolify on every deploy: the build fails if docker-compose.yml would publish Postgres.
+FROM node:26-slim
+WORKDIR /checks
+COPY tools/package.json tools/package-lock.json tools/check-compose.mjs ./
+RUN npm ci --omit=dev
+COPY docker-compose.yml ./
+RUN node check-compose.mjs docker-compose.yml
+CMD ["node", "-e", ""]

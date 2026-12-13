@@ -1,0 +1,96 @@
+# Production stack for the private phone app. Coolify deploys this file
+# (base directory /, compose file /docker-compose.yml).
+# Every ${...} is set in Coolify's environment variables; nothing here is a secret.
+#
+# Postgres sits on an internal network with no published port. The `checks`
+# image runs tools/check-compose.mjs on this file while it builds, so a deploy
+# fails if anything here would publish Postgres.
+#
+# All data lives on the encrypted volume mounted at /srv/private-voip
+# (deploy/luks/). If that volume isn't open, `volume-guard` fails and nothing
+# that stores data starts.
+services:
+  checks:
+    build:
+      context: .
+      dockerfile: tools/Dockerfile.checks
+    restart: "no"
+    network_mode: none
+    exclude_from_hc: true
+
+  volume-guard:
+    image: postgres:18.7-alpine3.24
+    entrypoint: ["test", "-f", "/vol/.private-voip-encrypted"]
+    volumes:
+      - /srv/private-voip:/vol:ro
+    restart: "no"
+    network_mode: none
+    exclude_from_hc: true
+
+  postgres:
+    build: ./deploy/postgres
+    restart: unless-stopped
+    depends_on:
+      volume-guard:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: voip
+      # Read only on the very first start, when deploy/postgres/10-roles.sh creates the roles.
+      VOIP_OWNER_PASSWORD: ${VOIP_OWNER_PASSWORD}
+      VOIP_APP_PASSWORD: ${VOIP_APP_PASSWORD}
+    volumes:
+      - /srv/private-voip/postgres:/var/lib/postgresql
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "voip"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  app:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://voip_app:${VOIP_APP_PASSWORD}@postgres:5432/voip
+    networks:
+      - db
+      - default
+    expose:
+      - "3000"
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    restart: unless-stopped
+    command: serve
+    depends_on:
+      volume-guard:
+        condition: service_completed_successfully
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL}
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: "2m"
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      # bcrypt hashes from `ntfy user hash`; '$' must be written as '$$'.
+      NTFY_AUTH_USERS: server:${NTFY_SERVER_HASH}:user,phone:${NTFY_PHONE_HASH}:user
+      # The server may only publish to UnifiedPush topics; the phone may only read them.
+      NTFY_AUTH_ACCESS: server:up*:wo,phone:up*:ro
+    volumes:
+      - /srv/private-voip/ntfy:/var/lib/ntfy
+    networks:
+      - default
+    expose:
+      - "80"
+
+networks:
+  db:
+    internal: true
