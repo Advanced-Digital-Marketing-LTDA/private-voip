@@ -21,10 +21,11 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: tools/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
       - name: Config check on docker-compose.yml
-        run: node check-compose.mjs ../docker-compose.yml
+        working-directory: .
+        run: node tools/check-compose.mjs docker-compose.yml
 
   database:
     runs-on: ubuntu-latest
@@ -36,6 +37,13 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
 
+      - name: Make throwaway passwords for this run
+        run: |
+          echo "ADMIN_PW=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          echo "APP_PW=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          # The owner password has a quote and a space, to prove the init script quotes it.
+          echo "OWNER_HEX=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+
       - name: Build the images Coolify builds
         run: |
           docker build -t voip-postgres deploy/postgres
@@ -45,8 +53,8 @@ jobs:
       - name: Start Postgres with the real init script, and a second one that trusts every login
         run: |
           docker run -d --name pg -p 127.0.0.1:55432:5432 \
-            -e POSTGRES_PASSWORD=admin-pass -e POSTGRES_DB=voip \
-            -e "VOIP_OWNER_PASSWORD=own'er pass" -e VOIP_APP_PASSWORD=app-pass voip-postgres
+            -e POSTGRES_PASSWORD="$ADMIN_PW" -e POSTGRES_DB=voip \
+            -e VOIP_OWNER_PASSWORD="$OWNER_HEX' x" -e VOIP_APP_PASSWORD="$APP_PW" voip-postgres
           docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
             -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
           for c in pg pgtrust; do
@@ -56,27 +64,26 @@ jobs:
 
       - name: Startup check tests
         working-directory: server
-        env:
-          TEST_ADMIN_URL: postgres://postgres:admin-pass@127.0.0.1:55432/voip
-          TEST_APP_URL: postgres://voip_app:app-pass@127.0.0.1:55432/voip
-          TEST_OWNER_URL: postgres://voip_owner:own%27er%20pass@127.0.0.1:55432/voip
-          TEST_TRUST_ADMIN_URL: postgres://postgres:unused@127.0.0.1:55433/postgres
         run: |
-          npm ci
+          export TEST_ADMIN_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip"
+          export TEST_APP_URL="postgres://voip_app:$APP_PW@127.0.0.1:55432/voip"
+          export TEST_OWNER_URL="postgres://voip_owner:$OWNER_HEX%27%20x@127.0.0.1:55432/voip"
+          export TEST_TRUST_ADMIN_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55433/postgres"
+          npm ci --ignore-scripts
           npm test
 
       - name: The app container refuses to start as a superuser and starts as voip_app
         run: |
           set +e
           docker run --rm --network host -e PORT=3000 \
-            -e DATABASE_URL=postgres://postgres:admin-pass@127.0.0.1:55432/voip voip-app > refused.log 2>&1
+            -e DATABASE_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" voip-app > refused.log 2>&1
           code=$?
           set -e
           cat refused.log
           [ "$code" = 1 ] && grep -q startup_refused refused.log
 
           docker run -d --name app --network host -e PORT=3000 \
-            -e DATABASE_URL=postgres://voip_app:app-pass@127.0.0.1:55432/voip voip-app
+            -e DATABASE_URL="postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" voip-app
           timeout 30 sh -c 'until curl -fsS http://127.0.0.1:3000/healthz; do sleep 1; done'
           docker logs app
 

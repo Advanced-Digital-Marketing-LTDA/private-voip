@@ -1,7 +1,8 @@
 // Port check: run from outside the server after every deploy. Passes (exit 0)
 // only if the server refuses a TCP connection to the Postgres port.
-// Run: node tools/port-check.mjs <server address> [port]
-import { connect } from "node:net";
+// Run: node tools/port-check.mjs <server IP address> [port]
+// Takes an IP address, not a domain: a domain can point at a proxy in front of the server.
+import { connect, isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 
 /** Resolves to "refused", "connected", "timeout" or "error: <code>". */
@@ -21,8 +22,8 @@ export function probe(host, port, timeoutMs = 10_000) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const host = process.argv[2];
   const port = Number(process.argv[3] ?? 5432);
-  if (!host || !Number.isInteger(port)) {
-    console.error("usage: node tools/port-check.mjs <server address> [port]");
+  if (!host || isIP(host) === 0 || !Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error("usage: node tools/port-check.mjs <server IP address> [port]");
     process.exit(2);
   }
   const result = await probe(host, port);

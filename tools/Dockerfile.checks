@@ -2,7 +2,8 @@
 FROM node:26-slim
 WORKDIR /checks
 COPY tools/package.json tools/package-lock.json tools/check-compose.mjs ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 COPY docker-compose.yml ./
+USER node
 RUN node check-compose.mjs docker-compose.yml
 CMD ["node", "-e", ""]

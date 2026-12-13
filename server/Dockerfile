@@ -1,10 +1,10 @@
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY src src
 COPY test test
-RUN npx tsc -p tsconfig.json && npm prune --omit=dev
+RUN node_modules/.bin/tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts
 
 FROM node:26-slim
 ENV NODE_ENV=production

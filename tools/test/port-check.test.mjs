@@ -26,3 +26,9 @@ test("an open port counts as connected", async () => {
   }
 });
 
+
+test("the command refuses a domain name instead of an IP address", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const run = spawnSync(process.execPath, [new URL("../port-check.mjs", import.meta.url).pathname, "example.com"]);
+  assert.equal(run.status, 2);
+});

@@ -19,6 +19,7 @@ while [ "$i" -lt 120 ]; do
   case "$status" in
     finished) echo "deployment $deployment finished"; exit 0 ;;
     failed|cancelled-by-user|skipped) echo "deployment $deployment ended: $status" >&2; exit 1 ;;
+    *) echo "deployment $deployment: $status" ;;
   esac
   i=$((i + 1))
   sleep 10

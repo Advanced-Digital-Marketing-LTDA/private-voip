@@ -50,3 +50,11 @@ for (const [name, change] of Object.entries(failing)) {
 test("ports on other services that don't touch 5432 pass", () => {
   assert.deepEqual(findPublishedPostgres(mutate((d) => { d.services.ntfy.ports = ["8080:80"]; })), []);
 });
+
+test("reads only .yml files inside the current directory", async () => {
+  const { composePath } = await import("../check-compose.mjs");
+  assert.equal(composePath("docker-compose.yml", "/repo"), "/repo/docker-compose.yml");
+  assert.equal(composePath("../etc/compose.yml", "/repo"), undefined);
+  assert.equal(composePath("/etc/compose.yml", "/repo"), undefined);
+  assert.equal(composePath("docker-compose.json", "/repo"), undefined);
+});
