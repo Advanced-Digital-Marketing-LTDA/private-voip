@@ -25,6 +25,15 @@ test("a complete environment loads", () => {
   assert.equal(config.publicBaseUrl, "https://calls.example.com");
 });
 
+test("any port from 1 to 65535 is accepted", () => {
+  for (const port of [1, 9, 80, 65535]) {
+    assert.equal(loadConfig({ ...valid, PORT: String(port) }).port, port);
+  }
+  for (const port of ["0", "65536"]) {
+    assert.throws(() => loadConfig({ ...valid, PORT: port }), ConfigError, port);
+  }
+});
+
 test("every variable is required", () => {
   for (const name of Object.keys(valid)) {
     const env: Record<string, string> = { ...valid };

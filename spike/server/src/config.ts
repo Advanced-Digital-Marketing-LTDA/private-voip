@@ -48,7 +48,7 @@ function httpsOrigin(env: NodeJS.ProcessEnv, name: string): string {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const portText = matching(env, "PORT", /^\d{2,5}$/, "a port number");
+  const portText = matching(env, "PORT", /^\d{1,5}$/, "a port number");
   const port = Number(portText);
   if (port < 1 || port > 65535) {
     throw new ConfigError("PORT must be between 1 and 65535");
