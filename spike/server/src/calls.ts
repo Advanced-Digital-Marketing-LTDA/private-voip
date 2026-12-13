@@ -139,12 +139,13 @@ export class CallBook {
     }
   }
 
-  appEvent(id: string, event: AppEvent, detail: string | undefined): number | null {
+  /** [ageMs] is how long the phone held the event before sending it, so queued telemetry doesn't count as ring time. */
+  appEvent(id: string, event: AppEvent, detail: string | undefined, ageMs = 0): number | null {
     const record = this.#byId.get(id);
     if (record === undefined) {
       return null;
     }
-    const ms = this.#elapsed(record);
+    const ms = this.#elapsed(record) - ageMs;
     if (event === "ringing" && record.ringMs === null) {
       record.ringMs = ms;
     }

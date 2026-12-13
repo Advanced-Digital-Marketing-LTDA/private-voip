@@ -7,6 +7,7 @@ export class DeviceStore {
   readonly #path: string;
   readonly #ntfyOrigin: string;
   #device: Device | null = null;
+  #saving: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string, ntfyOrigin: string) {
     this.#path = join(dataDir, "device.json");
@@ -31,11 +32,16 @@ export class DeviceStore {
     return this.#device;
   }
 
-  async save(device: Device): Promise<void> {
-    const tmp = `${this.#path}.tmp`;
-    await writeFile(tmp, JSON.stringify(device), { mode: 0o600 });
-    await rename(tmp, this.#path);
-    this.#device = device;
+  /** Saves run one at a time, so two registrations never share the temporary file. */
+  save(device: Device): Promise<void> {
+    const run = this.#saving.then(async () => {
+      const tmp = `${this.#path}.tmp`;
+      await writeFile(tmp, JSON.stringify(device), { mode: 0o600 });
+      await rename(tmp, this.#path);
+      this.#device = device;
+    });
+    this.#saving = run.catch(() => undefined);
+    return run;
   }
 }
 

@@ -166,6 +166,14 @@ test("ring latency is the first 'ringing' event measured from call arrival", () 
   assert.equal(h.book.appEvent("unknown", "ringing", undefined), null);
 });
 
+test("an event's age on the phone is taken off its time, so queued telemetry doesn't count as ring time", () => {
+  const h = harness();
+  h.book.incoming("CA1", "+15550001111", device());
+  h.advance(9_000);
+  assert.equal(h.book.appEvent("call-1", "ringing", undefined, 6_500), 2_500);
+  assert.equal(h.book.view("call-1")?.ringMs, 2_500);
+});
+
 test("timing log never contains the caller number", async () => {
   const h = harness();
   h.book.incoming("CA1", "+15550001111", device());

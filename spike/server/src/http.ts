@@ -8,6 +8,9 @@ import { APP_IDENTITY } from "./token.js";
 import * as twiml from "./twiml.js";
 import { formParams, isSignedByTwilio, type TwilioParams } from "./twilioSignature.js";
 
+/** Longest the phone may hold an event before sending it (its request timeouts are 5 s each). */
+const MAX_EVENT_AGE_MS = 120_000;
+
 const MAX_BODY_BYTES = 16 * 1024;
 
 export interface AppDeps {
@@ -191,14 +194,17 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
         }
         if (method === "POST" && action === "/events") {
           const body = await jsonBody(req);
-          const { event, detail } = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+          const { event, detail, ageMs } = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
           if (typeof event !== "string" || !(APP_EVENTS as readonly string[]).includes(event)) {
             throw new HttpError(400, "unknown event");
           }
           if (detail !== undefined && (typeof detail !== "string" || detail.length > 500)) {
             throw new HttpError(400, "detail must be a short string");
           }
-          const ms = calls.appEvent(id, event as AppEvent, detail);
+          if (ageMs !== undefined && !(Number.isInteger(ageMs) && (ageMs as number) >= 0 && (ageMs as number) <= MAX_EVENT_AGE_MS)) {
+            throw new HttpError(400, "ageMs must be a whole number of milliseconds up to 120000");
+          }
+          const ms = calls.appEvent(id, event as AppEvent, detail, (ageMs as number | undefined) ?? 0);
           return ms === null ? sendJson(res, 404, { error: "unknown call" }) : sendJson(res, 200, { ms });
         }
         if (method === "POST" && action === "/decline") {

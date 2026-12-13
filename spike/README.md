@@ -12,7 +12,7 @@ Nothing here is production code. Delete `spike/` once the result is recorded.
 4. Answering opens the ring screen; the app gets a Twilio Voice token and joins the same conference through the TwiML App (`POST /twilio/voice/client`). The first join wins.
 5. If nobody answers within the ring timeout (set in the app, 5 to 60 s, default 15 s), the server ends the caller's leg and sends a cancel push. No voicemail.
 
-Every step is timed against the moment the call reached the server and written to the server log and `/data/timings.jsonl`. **Ring latency = `ms` on the `app_ringing` line.** Caller numbers are never written to the log.
+Every step is timed against the moment the call reached the server, minus the time the phone held the event before sending it, and written to the server log and `/data/timings.jsonl`. **Ring latency = `ms` on the `app_ringing` line.** Caller numbers are never written to the log.
 
 | Folder | What |
 | --- | --- |

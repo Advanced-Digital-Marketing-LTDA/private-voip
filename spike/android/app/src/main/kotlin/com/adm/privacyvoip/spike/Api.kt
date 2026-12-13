@@ -25,8 +25,8 @@ class Api(private val baseUrl: String, private val secret: String) {
     fun callState(id: String): String = request("GET", "/app/calls/$id", null).getString("state")
 
     /** Returns the server's milliseconds since the call reached it. */
-    fun event(id: String, event: String, detail: String?): Long {
-        val body = JSONObject().put("event", event)
+    fun event(id: String, event: String, detail: String?, ageMs: Long): Long {
+        val body = JSONObject().put("event", event).put("ageMs", ageMs)
         if (detail != null) body.put("detail", detail)
         return request("POST", "/app/calls/$id/events", body).getLong("ms")
     }

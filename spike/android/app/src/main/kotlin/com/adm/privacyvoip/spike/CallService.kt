@@ -54,9 +54,12 @@ class CallService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val handler = Handler(Looper.getMainLooper())
-    private val telecomCommands = Channel<TelecomCommand>(Channel.UNLIMITED)
-    private val events = Channel<Pair<String, String?>>(Channel.UNLIMITED)
-    private var eventJob: Job? = null
+    private var telecomCommands = Channel<TelecomCommand>(Channel.UNLIMITED)
+    private var events = Channel<Event>(Channel.UNLIMITED)
+    private var lastStartId = 0
+
+    /** [at] is SystemClock.elapsedRealtime() when it happened. */
+    private data class Event(val name: String, val detail: String?, val at: Long)
 
     @Volatile
     var state = State.IDLE
@@ -80,6 +83,7 @@ class CallService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_RING -> ring(
                 intent.getStringExtra(EXTRA_ID) ?: return START_NOT_STICKY,
@@ -103,10 +107,16 @@ class CallService : Service() {
     }
 
     private fun ring(id: String, from: String, ttlMs: Long, receivedAt: Long) {
-        if (state != State.IDLE) {
+        // ENDED is fine: a ring can reach this instance just after the previous call finished.
+        if (state != State.IDLE && state != State.ENDED) {
             Log.w(TAG, "Ignored a ring while another call is active")
             return
         }
+        telecomCommands = Channel(Channel.UNLIMITED)
+        events = Channel(Channel.UNLIMITED)
+        voiceCall = null
+        answerJob = null
+        telecomAnswered = false
         callId = id
         callerNumber = from
         pushAt = receivedAt
@@ -165,8 +175,9 @@ class CallService : Service() {
                     onSetInactive = {},
                 ) {
                     report("telecom_added", null)
+                    val commands = telecomCommands
                     launch {
-                        for (command in telecomCommands) {
+                        for (command in commands) {
                             when (command) {
                                 TelecomCommand.Answer -> answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL)
                                 is TelecomCommand.Disconnect -> {
@@ -313,26 +324,29 @@ class CallService : Service() {
         telecomCommands.close()
         events.close()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        scope.launch {
-            eventJob?.join()
-            stopSelf()
-        }
+        // Stops only if no newer ring has started this instance since.
+        stopSelf(lastStartId)
     }
 
     private fun report(event: String, detail: String?) {
-        val local = "local +${SystemClock.elapsedRealtime() - pushAt} ms after push"
-        events.trySend(event to (if (detail == null) local else "$local; $detail"))
+        val now = SystemClock.elapsedRealtime()
+        val local = "local +${now - pushAt} ms after push"
+        events.trySend(Event(event, if (detail == null) local else "$local; $detail", now))
     }
 
-    /** Sends events in order on one background coroutine, so the server sees them in sequence. */
+    /**
+     * Sends events in order, outside the service's lifetime, so a finished call's telemetry
+     * never holds the service and the next call can ring. Each event carries how long it waited.
+     */
     private fun startEventSender() {
         val prefs = Prefs(this)
         val api = prefs.api()
         val id = callId
-        eventJob = scope.launch(Dispatchers.IO) {
-            for ((event, detail) in events) {
+        val queue = events
+        telemetryScope.launch {
+            for ((event, detail, at) in queue) {
                 try {
-                    val ms = api.event(id, event, detail)
+                    val ms = api.event(id, event, detail, SystemClock.elapsedRealtime() - at)
                     if (event == "ringing") prefs.lastRing = "Rang $ms ms after the call reached the server"
                 } catch (e: Exception) {
                     Log.w(TAG, "Event $event not delivered: ${e.message}")
@@ -415,6 +429,8 @@ class CallService : Service() {
         private const val EXTRA_TTL_MS = "ttlMs"
         private const val EXTRA_PUSH_AT = "pushAt"
 
+        private val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
         @Volatile
         var current: CallService? = null
             private set
@@ -434,7 +450,7 @@ class CallService : Service() {
                 val api = Prefs(context).api()
                 thread(name = "fgs-refused") {
                     try {
-                        api.event(id, "error", "foreground service refused: ${e.message}")
+                        api.event(id, "error", "foreground service refused: ${e.message}", 0)
                     } catch (reportError: Exception) {
                         Log.w(TAG, "Could not report the refused service: ${reportError.message}")
                     }

@@ -148,6 +148,9 @@ test("full ring: caller waits muted, app joins once, events are timed", async ()
   assert.equal(ringing.status, 200);
   assert.equal(typeof ((await ringing.json()) as { ms: unknown }).ms, "number");
   assert.equal((await app(`/app/calls/${id}/events`, { method: "POST", body: { event: "made_up" } })).status, 400);
+  for (const ageMs of [-1, 1.5, "10", 120_001]) {
+    assert.equal((await app(`/app/calls/${id}/events`, { method: "POST", body: { event: "fgs_started", ageMs } })).status, 400);
+  }
 
   const client = { AccountSid: config.twilioAccountSid, CallSid: "CA-app", From: "client:spike-android", callId: id };
   const join = await twilioPost("/twilio/voice/client", client);
