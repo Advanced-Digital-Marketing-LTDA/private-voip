@@ -29,6 +29,7 @@ import com.twilio.voice.Call
 import com.twilio.voice.CallException
 import com.twilio.voice.ConnectOptions
 import com.twilio.voice.Voice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -202,6 +203,7 @@ class CallService : Service() {
         report("answer_tapped", null)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             report("error", "microphone permission missing")
+            tellServerDeclined()
             finish(DisconnectCause.ERROR)
             return
         }
@@ -216,8 +218,11 @@ class CallService : Service() {
         answerJob = scope.launch {
             val token = try {
                 withContext(Dispatchers.IO) { api.token() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 report("error", "token: ${e.message}")
+                tellServerDeclined()
                 finish(DisconnectCause.ERROR)
                 return@launch
             }
@@ -231,6 +236,8 @@ class CallService : Service() {
     private val voiceListener = object : Call.Listener {
         override fun onConnectFailure(call: Call, callException: CallException) {
             report("error", "connect failed ${callException.errorCode}: ${callException.message}")
+            // The server refuses this once the app leg was let into the conference; before that it ends the caller's wait.
+            tellServerDeclined()
             finish(DisconnectCause.ERROR)
         }
 
