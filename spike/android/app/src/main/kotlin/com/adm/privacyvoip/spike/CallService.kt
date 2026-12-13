@@ -139,14 +139,15 @@ class CallService : Service() {
     /** The cancel push can be late or lost; asking the server once catches a call that already ended. */
     private fun checkStillRinging() {
         val api = Prefs(this).api()
+        val id = callId
         scope.launch {
             val serverState = try {
-                withContext(Dispatchers.IO) { api.callState(callId) }
+                withContext(Dispatchers.IO) { api.callState(id) }
             } catch (e: Exception) {
-                report("error", "state check: ${e.message}")
+                if (id == callId) report("error", "state check: ${e.message}")
                 return@launch
             }
-            if (serverState != "ringing" && state == State.RINGING) {
+            if (id == callId && serverState != "ringing" && state == State.RINGING) {
                 report("cancelled", "server state $serverState")
                 finish(DisconnectCause.REMOTE)
             }
