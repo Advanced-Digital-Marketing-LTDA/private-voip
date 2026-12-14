@@ -1,0 +1,16 @@
+{
+  "name": "private-voip-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Deploy checks: compose config check and outside port check",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.mjs'"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}

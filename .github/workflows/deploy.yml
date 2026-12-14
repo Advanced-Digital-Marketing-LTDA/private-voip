@@ -1,0 +1,46 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/infra.yml
+
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    env:
+      COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+      COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+      COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+      SERVER_ADDRESS: ${{ secrets.SERVER_ADDRESS }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+
+      - name: Deploy through Coolify and wait for it
+        run: tools/coolify-deploy.sh
+
+      - name: Port check from outside the server
+        id: port
+        run: node tools/port-check.mjs
+
+      - name: Stop the app because the port check failed
+        if: failure() && steps.port.outcome == 'failure'
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
+            "${COOLIFY_URL%/}/api/v1/applications/$COOLIFY_APP_UUID/stop"
+          echo "Postgres answered from outside the server, so the app was stopped." >&2
