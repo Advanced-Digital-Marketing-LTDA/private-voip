@@ -369,12 +369,18 @@ function browserCredential(json: ReturnType<SoftPasskey["create"]> | ReturnType<
 async function runPage(page: "enroll" | "login", browser: Browser, passkey: SoftPasskey, hash = ""): Promise<string> {
   let press: () => void = () => assert.fail("no click handler");
   const navigated = new Promise<string>((resolve, reject) => {
+    let shown = "";
     const elements: Record<string, unknown> = {
-      go: { disabled: false, addEventListener: (_type: string, fn: () => void) => (press = fn) },
-      // The page shows errors here, so any error text fails the run straight away.
+      // The page turns the button back on only after an error, so that fails the run.
+      go: {
+        set disabled(off: boolean) {
+          if (!off) reject(new Error(`page showed: ${shown}`));
+        },
+        addEventListener: (_type: string, fn: () => void) => (press = fn),
+      },
       status: {
         set textContent(text: string) {
-          if (text !== "") reject(new Error(`page showed: ${text}`));
+          shown = text;
         },
       },
       label: { value: "Vanadium phone" },

@@ -124,11 +124,16 @@ export const AUTH_SCRIPT = `"use strict";
   }
 
   async function login() {
+    show("Asking the server to start sign-in...");
     const options = await post("/api/auth/login/options");
+    show("Waiting for your passkey...");
     const credential = await navigator.credentials.get({
       publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
     });
+    if (credential === null) throw new Error("The passkey app returned no passkey.");
+    show("Passkey received, checking it with the server...");
     await post("/api/auth/login/verify", { response: encode(credential) });
+    show("Signed in, opening the app...");
     location.assign("/");
   }
 
@@ -155,7 +160,7 @@ export const AUTH_SCRIPT = `"use strict";
     button.disabled = true;
     show("");
     actions[document.body.dataset.page]().catch((err) => {
-      show(err.message);
+      show(err.name && err.name !== "Error" ? err.name + ": " + err.message : err.message);
       button.disabled = false;
     });
   });
