@@ -3,8 +3,9 @@
 # Every ${...} is set in Coolify's environment variables; nothing here is a secret.
 #
 # Postgres sits on an internal network with no published port. The `checks`
-# image runs tools/check-compose.mjs on this file while it builds, so a deploy
-# fails if anything here would publish Postgres.
+# image runs tools/check-compose.mjs on the file Coolify actually deploys while it
+# builds, so a deploy fails if anything would publish Postgres. Coolify's own
+# coolify.* labels and its network for this resource are the only additions it accepts.
 #
 # All data lives on the encrypted volume mounted at /srv/private-voip
 # (deploy/luks/). If that volume isn't open, `volume-guard` fails and nothing
@@ -14,6 +15,8 @@ services:
     build:
       context: .
       dockerfile: tools/Dockerfile.checks
+      args:
+        COOLIFY_RESOURCE_UUID: ${COOLIFY_RESOURCE_UUID:-}
     restart: "no"
     network_mode: none
     exclude_from_hc: true

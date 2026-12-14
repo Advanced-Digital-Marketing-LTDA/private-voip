@@ -51,6 +51,79 @@ for (const [name, change] of Object.entries(failing)) {
   });
 }
 
+// What Coolify does to every service when it deploys this resource (seen in a real deploy log):
+// coolify.* labels and an external network named after the resource id.
+const RESOURCE = "a74eltz6jnqxsx6thvkj7a90";
+
+function asCoolifyDeploysIt(doc, resource = RESOURCE) {
+  for (const service of Object.values(doc.services)) {
+    if (service.network_mode === undefined) {
+      service.networks = [...(service.networks ?? ["default"]), resource];
+    }
+    service.labels = ["coolify.managed=true", `coolify.applicationId=42`, "coolify.type=application"];
+  }
+  doc.networks[resource] = { name: resource, external: true };
+}
+
+function coolify(change = () => {}) {
+  return mutate((d) => {
+    asCoolifyDeploysIt(d);
+    change(d);
+  });
+}
+
+test("the compose file as Coolify deploys it passes when the build passes this resource's id", () => {
+  assert.deepEqual(findPublishedPostgres(coolify(), { resourceId: RESOURCE }), []);
+});
+
+test("Coolify's labels written as a map also pass", () => {
+  const text = coolify((d) => { d.services.postgres.labels = { "coolify.managed": "true" }; });
+  assert.deepEqual(findPublishedPostgres(text, { resourceId: RESOURCE }), []);
+});
+
+const failingInCoolify = {
+  "the build passes no resource id": [() => {}, {}],
+  "the build passes another resource's id": [() => {}, { resourceId: "zzzzzzzzzzzzzzzzzzzzzzzz" }],
+  "postgres also gets a traefik label": [
+    (d) => { d.services.postgres.labels.push("traefik.enable=true"); },
+    { resourceId: RESOURCE },
+  ],
+  "postgres also gets a caddy label": [
+    (d) => { d.services.postgres.labels.push("caddy=db.example.com"); },
+    { resourceId: RESOURCE },
+  ],
+  "the resource network points at a different docker network": [
+    (d) => { d.networks[RESOURCE].name = "coolify"; },
+    { resourceId: RESOURCE },
+  ],
+  "postgres also joins another external network": [
+    (d) => {
+      d.services.postgres.networks.push("other-stack");
+      d.networks["other-stack"] = { external: true };
+    },
+    { resourceId: RESOURCE },
+  ],
+  "postgres also publishes 5432": [
+    (d) => { d.services.postgres.ports = ["5432:5432"]; },
+    { resourceId: RESOURCE },
+  ],
+  "a service on the resource network publishes a port": [
+    (d) => { d.services.ntfy.ports = ["8080:80"]; },
+    { resourceId: RESOURCE },
+  ],
+};
+
+test("as Coolify deploys it, fails when the resource id given is Coolify's shared network", () => {
+  const text = mutate((d) => asCoolifyDeploysIt(d, "coolify"));
+  assert.notDeepEqual(findPublishedPostgres(text, { resourceId: "coolify" }), []);
+});
+
+for (const [name, [change, options]] of Object.entries(failingInCoolify)) {
+  test(`as Coolify deploys it, fails when ${name}`, () => {
+    assert.notDeepEqual(findPublishedPostgres(coolify(change), options), []);
+  });
+}
+
 test("ports on other services that don't touch 5432 pass", () => {
   assert.deepEqual(findPublishedPostgres(mutate((d) => { d.services.ntfy.ports = ["8080:80"]; })), []);
 });
