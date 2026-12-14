@@ -1,0 +1,113 @@
+// The sign-in pages. Plain HTML plus one same-origin script, no third-party code.
+// They use the browser's own WebAuthn JSON helpers (PublicKeyCredential.parse...FromJSON
+// and credential.toJSON()), which current Chrome and Firefox support.
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function page(name: string, title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${escapeHtml(title)}</title>
+<script src="/auth.js" defer></script>
+</head>
+<body data-page="${name}">
+${body}
+<p id="status" role="status"></p>
+</body>
+</html>
+`;
+}
+
+export const LOGIN_PAGE = page(
+  "login",
+  "Sign in",
+  `<h1>Sign in</h1>
+<button id="go" type="button">Sign in with a passkey</button>`,
+);
+
+export const ENROLL_PAGE = page(
+  "enroll",
+  "Add a passkey",
+  `<h1>Add a passkey</h1>
+<label>Name for this passkey <input id="label" maxlength="60" autocomplete="off"></label>
+<button id="go" type="button">Add passkey</button>`,
+);
+
+export function homePage(label: string): string {
+  return page(
+    "home",
+    "Private phone",
+    `<h1>Private phone</h1>
+<p>Signed in with the passkey "${escapeHtml(label)}".</p>
+<button id="go" type="button">Sign out</button>`,
+  );
+}
+
+export const UNAUTHORIZED_PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in needed</title></head>
+<body><p>Sign in needed. <a href="/login">Sign in</a></p></body>
+</html>
+`;
+
+export const AUTH_SCRIPT = `"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const show = (text) => { $("status").textContent = text; };
+
+  async function post(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      credentials: "same-origin",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
+    return data;
+  }
+
+  async function login() {
+    const options = await post("/api/auth/login/options");
+    const credential = await navigator.credentials.get({
+      publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
+    });
+    await post("/api/auth/login/verify", { response: credential.toJSON() });
+    location.assign("/");
+  }
+
+  async function enroll() {
+    const token = location.hash.slice(1);
+    if (token === "") throw new Error("Open the full link that the enroll command printed.");
+    const options = await post("/api/auth/register/options", { token });
+    const credential = await navigator.credentials.create({
+      publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+    });
+    await post("/api/auth/register/verify", { response: credential.toJSON(), label: $("label").value });
+    history.replaceState(null, "", "/enroll");
+    location.assign("/");
+  }
+
+  async function logout() {
+    await post("/api/auth/logout");
+    location.assign("/login");
+  }
+
+  const actions = { login, enroll, home: logout };
+  const button = $("go");
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    show("");
+    actions[document.body.dataset.page]().catch((err) => {
+      show(err.message);
+      button.disabled = false;
+    });
+  });
+})();
+`;

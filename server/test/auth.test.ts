@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { after, before, beforeEach, test } from "node:test";
+import pg from "pg";
+import { createApp, FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
+import { hashToken, MAX_PENDING_FLOWS, newToken } from "../src/auth.js";
+import { migrate } from "../src/migrate.js";
+import { SoftPasskey } from "./helpers/authenticator.js";
+import { env } from "./helpers/env.js";
+
+const ORIGIN = "https://phone.example.com";
+const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
+const appUrl = env("TEST_APP_URL");
+const pool = new pg.Pool({ connectionString: appUrl, max: 4 });
+const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
+let app: App;
+let server: Server;
+let base: string;
+
+before(async () => {
+  await migrate(env("TEST_OWNER_URL"));
+  app = createApp(pool, RP);
+  server = createServer((req, res) => app.handle(req, res));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  base = `http://127.0.0.1:${address.port}`;
+});
+
+after(async () => {
+  server.close();
+  await pool.end();
+  await admin.end();
+});
+
+beforeEach(async () => {
+  await admin.query("truncate app.passkeys, app.sessions, app.enrollment_tokens, app.auth_flows cascade");
+});
+
+/** A browser: keeps cookies and sends the app's own Origin on POSTs. */
+class Browser {
+  readonly cookies = new Map<string, string>();
+
+  async request(method: string, path: string, init: { body?: unknown; origin?: string | null; accept?: string } = {}) {
+    const headers: Record<string, string> = {};
+    if (this.cookies.size > 0) headers.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+    if (init.accept !== undefined) headers.accept = init.accept;
+    const origin = init.origin === undefined ? ORIGIN : init.origin;
+    if (method !== "GET" && origin !== null) headers.origin = origin;
+    let body: string | undefined;
+    if (init.body !== undefined) {
+      headers["content-type"] = "application/json";
+      body = JSON.stringify(init.body);
+    }
+    const res = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body }) });
+    for (const line of res.headers.getSetCookie()) {
+      const [pair = "", ...attrs] = line.split(";");
+      const eq = pair.indexOf("=");
+      const name = pair.slice(0, eq);
+      const value = pair.slice(eq + 1);
+      assert.ok(attrs.some((a) => a.trim() === "HttpOnly") && attrs.some((a) => a.trim() === "Secure"), line);
+      if (value === "" || attrs.some((a) => a.trim() === "Max-Age=0")) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    const text = await res.text();
+    let data: unknown = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // not JSON
+    }
+    return { status: res.status, data: data as Record<string, any> };
+  }
+
+  post(path: string, body: unknown = {}, origin?: string | null) {
+    return this.request("POST", path, { body, ...(origin === undefined ? {} : { origin }) });
+  }
+
+  async enroll(passkey: SoftPasskey, token: string, label = "Test phone") {
+    const options = await this.post("/api/auth/register/options", { token });
+    assert.equal(options.status, 200, JSON.stringify(options.data));
+    return this.post("/api/auth/register/verify", { response: passkey.create(options.data as any, ORIGIN), label });
+  }
+
+  async login(passkey: SoftPasskey, origin = ORIGIN) {
+    const options = await this.post("/api/auth/login/options");
+    assert.equal(options.status, 200);
+    return this.post("/api/auth/login/verify", { response: passkey.get(options.data as any, origin) });
+  }
+}
+
+async function enrollmentToken(expiresInMs = 60_000): Promise<string> {
+  const token = newToken();
+  await admin.query(
+    "insert into app.enrollment_tokens (token_hash, expires_at) values ($1, now() + $2 * interval '1 millisecond')",
+    [hashToken(token), expiresInMs],
+  );
+  return token;
+}
+
+/** A browser signed in with a freshly enrolled passkey. */
+async function signedIn(): Promise<{ browser: Browser; passkey: SoftPasskey }> {
+  const browser = new Browser();
+  const passkey = new SoftPasskey();
+  assert.equal((await browser.enroll(passkey, await enrollmentToken())).status, 200);
+  return { browser, passkey };
+}
+
+const PUBLIC_ROUTES = [
+  "GET /healthz",
+  "GET /login",
+  "GET /enroll",
+  "GET /auth.js",
+  "POST /api/auth/register/options",
+  "POST /api/auth/register/verify",
+  "POST /api/auth/login/options",
+  "POST /api/auth/login/verify",
+];
+
+test("only the health check and the sign-in pages and steps are public", () => {
+  const open = app.routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`);
+  assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
+});
+
+test("every other route, and any unknown path, answers 401 without a valid passkey session", async () => {
+  const { browser: owner } = await signedIn();
+  const expired = newToken();
+  await admin.query(
+    "insert into app.sessions (token_hash, passkey_id, expires_at) select $1, id, now() - interval '1 second' from app.passkeys",
+    [hashToken(expired)],
+  );
+  const loggedOut = new Browser();
+  loggedOut.cookies.set(SESSION_COOKIE, owner.cookies.get(SESSION_COOKIE) ?? "");
+  assert.equal((await loggedOut.post("/api/auth/logout")).status, 200);
+
+  const sessionCookies: (string | undefined)[] = [undefined, "garbage", newToken(), expired, owner.cookies.get(SESSION_COOKIE)];
+  const targets = [
+    ...app.routes.filter((r) => r.access !== "public").map((r) => [r.method, r.path] as const),
+    ["GET", "/api/messages"],
+    ["POST", "/api/messages"],
+    ["DELETE", "/api/session"],
+    ["PUT", "/"],
+    ["GET", "/twilio/sms"],
+    ["GET", "/healthz/../api/session"],
+  ] as const;
+  for (const value of sessionCookies) {
+    const browser = new Browser();
+    if (value !== undefined) browser.cookies.set(SESSION_COOKIE, value);
+    for (const [method, path] of targets) {
+      const res = await browser.request(method, path, method === "GET" ? {} : { body: {} });
+      assert.equal(res.status, 401, `${method} ${path} with session cookie ${String(value)}`);
+    }
+  }
+});
+
+test("a browser asking for a page gets a 401 page that links to sign-in", async () => {
+  const res = await new Browser().request("GET", "/", { accept: "text/html" });
+  assert.equal(res.status, 401);
+  assert.match(String(res.data), /href="\/login"/);
+});
+
+test("with a session, the protected routes answer and unknown paths are 404", async () => {
+  const { browser } = await signedIn();
+  assert.deepEqual((await browser.request("GET", "/api/session")).data, { passkey: "Test phone" });
+  assert.equal((await browser.request("GET", "/")).status, 200);
+  assert.equal((await browser.request("GET", "/api/messages")).status, 404);
+});
+
+test("there is no sign-up: registering needs an enrollment link", async () => {
+  const browser = new Browser();
+  for (const body of [{}, { token: "" }, { token: newToken() }, { token: "x".repeat(43) }]) {
+    assert.equal((await browser.post("/api/auth/register/options", body)).status, 403);
+  }
+  // Answering a challenge that was never handed out doesn't add a passkey either.
+  const passkey = new SoftPasskey();
+  const forged = passkey.create({ challenge: "AAAA", rp: { id: RP.rpID }, user: { id: "AAAA" } }, ORIGIN);
+  assert.equal((await browser.post("/api/auth/register/verify", { response: forged })).status, 400);
+  const count = await admin.query("select count(*)::int as n from app.passkeys");
+  assert.equal(count.rows[0].n, 0);
+});
+
+test("an enrollment link adds one passkey, signs in with it, and then stops working", async () => {
+  const token = await enrollmentToken();
+  const browser = new Browser();
+  const passkey = new SoftPasskey();
+  assert.equal((await browser.enroll(passkey, token, "Pixel")).status, 200);
+  assert.deepEqual((await browser.request("GET", "/api/session")).data, { passkey: "Pixel" });
+  assert.equal((await new Browser().post("/api/auth/register/options", { token })).status, 403);
+});
+
+test("two registrations started from one link add only one passkey", async () => {
+  const token = await enrollmentToken();
+  const a = new Browser();
+  const b = new Browser();
+  const optionsA = await a.post("/api/auth/register/options", { token });
+  const optionsB = await b.post("/api/auth/register/options", { token });
+  const first = await a.post("/api/auth/register/verify", { response: new SoftPasskey().create(optionsA.data as any, ORIGIN) });
+  const second = await b.post("/api/auth/register/verify", { response: new SoftPasskey().create(optionsB.data as any, ORIGIN) });
+  assert.deepEqual([first.status, second.status], [200, 400]);
+  assert.equal(b.cookies.has(SESSION_COOKIE), false);
+});
+
+test("an expired enrollment link is refused", async () => {
+  const token = await enrollmentToken(-1000);
+  assert.equal((await new Browser().post("/api/auth/register/options", { token })).status, 403);
+});
+
+test("a passkey made without user verification is refused, and the link still works afterwards", async () => {
+  const token = await enrollmentToken();
+  const browser = new Browser();
+  const passkey = new SoftPasskey();
+  passkey.verifyUser = false;
+  assert.equal((await browser.enroll(passkey, token)).status, 400);
+  assert.equal(browser.cookies.has(SESSION_COOKIE), false);
+  passkey.verifyUser = true;
+  assert.equal((await browser.enroll(passkey, token)).status, 200);
+});
+
+test("a registered passkey signs in, and the signature counter is saved", async () => {
+  const { passkey } = await signedIn();
+  const browser = new Browser();
+  assert.equal((await browser.login(passkey)).status, 200);
+  assert.equal((await browser.request("GET", "/api/session")).status, 200);
+  const row = await admin.query("select counter::int as counter, last_used_at from app.passkeys");
+  assert.equal(row.rows[0].counter, passkey.counter);
+  assert.ok(row.rows[0].last_used_at !== null);
+});
+
+test("sign-in is refused for an unknown passkey, another site, missing user verification, or a reused answer", async () => {
+  const { passkey } = await signedIn();
+  const browser = new Browser();
+  assert.equal((await browser.login(new SoftPasskey())).status, 400);
+  assert.equal((await browser.login(passkey, "https://evil.example")).status, 400);
+  passkey.verifyUser = false;
+  assert.equal((await browser.login(passkey)).status, 400);
+  passkey.verifyUser = true;
+  assert.equal(browser.cookies.has(SESSION_COOKIE), false);
+
+  // The same signed answer can't be used twice: the flow is gone after one try...
+  // (A passkey that always reports counter 0, as synced ones do, so the counter can't catch it.)
+  const synced = new SoftPasskey();
+  synced.countSignatures = false;
+  assert.equal((await new Browser().enroll(synced, await enrollmentToken())).status, 200);
+  const options = await browser.post("/api/auth/login/options");
+  const flow = browser.cookies.get(FLOW_COOKIE);
+  const answer = synced.get(options.data as any, ORIGIN);
+  assert.equal((await browser.post("/api/auth/login/verify", { response: answer })).status, 200);
+  const replay = new Browser();
+  replay.cookies.set(FLOW_COOKIE, flow ?? "");
+  assert.equal((await replay.post("/api/auth/login/verify", { response: answer })).status, 400);
+  // ...and it doesn't fit a new flow's challenge either.
+  await replay.post("/api/auth/login/options");
+  assert.equal((await replay.post("/api/auth/login/verify", { response: answer })).status, 400);
+  assert.equal(replay.cookies.has(SESSION_COOKIE), false);
+});
+
+test("a POST from another site, or with no Origin, is refused", async () => {
+  const { browser } = await signedIn();
+  assert.equal((await browser.post("/api/auth/logout", {}, "https://evil.example")).status, 403);
+  assert.equal((await browser.post("/api/auth/logout", {}, null)).status, 403);
+  assert.equal((await browser.request("GET", "/api/session")).status, 200);
+  assert.equal((await new Browser().post("/api/auth/login/options", {}, "https://evil.example")).status, 403);
+});
+
+test("signing out ends the session", async () => {
+  const { browser } = await signedIn();
+  const token = browser.cookies.get(SESSION_COOKIE);
+  assert.equal((await browser.post("/api/auth/logout")).status, 200);
+  const old = new Browser();
+  old.cookies.set(SESSION_COOKIE, token ?? "");
+  assert.equal((await old.request("GET", "/api/session")).status, 401);
+});
+
+test("starting sign-ins is capped while too many are unfinished", async () => {
+  const browser = new Browser();
+  for (let i = 0; i < MAX_PENDING_FLOWS; i++) {
+    assert.equal((await browser.post("/api/auth/login/options")).status, 200);
+  }
+  assert.equal((await browser.post("/api/auth/login/options")).status, 429);
+  await admin.query("update app.auth_flows set expires_at = now() - interval '1 second'");
+  assert.equal((await browser.post("/api/auth/login/options")).status, 200);
+});
+
+test("the enroll command prints a one-time link that adds a passkey", async () => {
+  const script = fileURLToPath(new URL("../src/bin/enroll.js", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [script], {
+    env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN },
+  });
+  const link = stdout.split("\n")[0] ?? "";
+  assert.match(link, /^https:\/\/phone\.example\.com\/enroll#[A-Za-z0-9_-]{43}$/);
+  const token = link.split("#")[1] ?? "";
+  assert.equal((await new Browser().enroll(new SoftPasskey(), token)).status, 200);
+});

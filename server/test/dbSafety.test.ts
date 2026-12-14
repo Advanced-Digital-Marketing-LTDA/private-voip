@@ -69,14 +69,18 @@ describe("startup check on the app's database user", () => {
 
   test("the user that owns the tables is refused", async () => {
     const problems = await findUnsafeDatabaseUser(ownerUrl);
-    assert.deepEqual(problems, ["database user voip_owner owns app.t_messages, app.t_messages_id_seq"]);
+    // The migrated schema has real tables too, so only the start of the line is fixed.
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /^database user voip_owner owns app\./);
   });
 
   test("a user that is a member of the owning role is refused", async () => {
     await run(adminUrl, "create role t_owner_member login password 'member-pass' nosuperuser; grant voip_owner to t_owner_member");
     await run(adminUrl, `grant connect on database ${new URL(adminUrl).pathname.slice(1)} to t_owner_member`);
     const problems = await findUnsafeDatabaseUser(withUser(appUrl, "t_owner_member", "member-pass"));
-    assert.deepEqual(problems, ["database user t_owner_member owns app.t_messages, app.t_messages_id_seq"]);
+    // The migrated schema has real tables too, so only the start of the line is fixed.
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /^database user t_owner_member owns app\./);
   });
 
   test("a user that can log in without a password is refused", async () => {
