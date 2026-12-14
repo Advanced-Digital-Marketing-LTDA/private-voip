@@ -30,7 +30,8 @@ fi
 
 mkdir -p "$(dirname "$CONTAINER")"
 chmod 700 "$(dirname "$CONTAINER")"
-fallocate -l "$SIZE" "$CONTAINER" || fail "not enough free space for $SIZE"
+# The file didn't exist before (checked above), so removing it on failure is safe.
+fallocate -l "$SIZE" "$CONTAINER" || { rm -f "$CONTAINER"; fail "not enough free space for $SIZE"; }
 chmod 600 "$CONTAINER"
 
 cryptsetup luksFormat --type luks2 "$CONTAINER"
