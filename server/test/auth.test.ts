@@ -321,6 +321,15 @@ test("adding passkeys is capped per enrollment link while too many are unfinishe
   assert.equal((await browser.post("/api/auth/register/options", { token })).status, 200);
 });
 
+test("starts racing on one enrollment link still stop at the cap", async () => {
+  const token = await enrollmentToken();
+  const results = await Promise.all(
+    Array.from({ length: MAX_FLOWS_PER_LINK * 3 }, () => new Browser().post("/api/auth/register/options", { token })),
+  );
+  assert.equal(results.filter((r) => r.status === 200).length, MAX_FLOWS_PER_LINK);
+  assert.ok(results.every((r) => r.status === 200 || r.status === 429));
+});
+
 test("the enroll command prints a one-time link that adds a passkey", async () => {
   const script = fileURLToPath(new URL("../src/bin/enroll.js", import.meta.url));
   const { stdout } = await promisify(execFile)(process.execPath, [script], {

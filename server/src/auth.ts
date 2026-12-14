@@ -66,14 +66,31 @@ export async function createEnrollmentToken(db: pg.Pool): Promise<string> {
 
 async function startRegistrationFlow(db: pg.Pool, challenge: string, enrollmentHash: Buffer): Promise<string | null> {
   await db.query("delete from auth_flows where expires_at <= now()");
-  const pending = await db.query<{ n: string }>("select count(*) as n from auth_flows where enrollment_hash = $1", [enrollmentHash]);
-  if (Number(pending.rows[0]?.n) >= MAX_FLOWS_PER_LINK) return null;
-  const flow = newToken();
-  await db.query(
-    "insert into auth_flows (flow_hash, kind, challenge, enrollment_hash, expires_at) values ($1, 'register', $2, $3, now() + $4 * interval '1 millisecond')",
-    [hashToken(flow), challenge, enrollmentHash, FLOW_TTL_MS],
-  );
-  return flow;
+  const client = await db.connect();
+  try {
+    await client.query("begin");
+    // Locking the link's row makes concurrent starts from one link count one at a time.
+    const link = await client.query("select 1 from enrollment_tokens where token_hash = $1 and expires_at > now() for update", [
+      enrollmentHash,
+    ]);
+    const pending = await client.query<{ n: string }>("select count(*) as n from auth_flows where enrollment_hash = $1", [enrollmentHash]);
+    if (link.rowCount === 0 || Number(pending.rows[0]?.n) >= MAX_FLOWS_PER_LINK) {
+      await client.query("rollback");
+      return null;
+    }
+    const flow = newToken();
+    await client.query(
+      "insert into auth_flows (flow_hash, kind, challenge, enrollment_hash, expires_at) values ($1, 'register', $2, $3, now() + $4 * interval '1 millisecond')",
+      [hashToken(flow), challenge, enrollmentHash, FLOW_TTL_MS],
+    );
+    await client.query("commit");
+    return flow;
+  } catch (err) {
+    await client.query("rollback");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 function loginFlowMac(challenge: string, expiresAt: string): Buffer {
@@ -253,7 +270,8 @@ export async function finishLogin(
     [createHash("sha256").update(flow.challenge).digest(), flow.expiresAt],
   );
   if (fresh.rowCount === 0) return rejected("login", "answer already used");
-  await db.query("update passkeys set counter = $2, last_used_at = now() where id = $1", [id, newCounter]);
+  // greatest(): overlapping sign-ins can't move the counter backwards.
+  await db.query("update passkeys set counter = greatest(counter, $2), last_used_at = now() where id = $1", [id, newCounter]);
   return { sessionToken: await createSession(db, id) };
 }
 
