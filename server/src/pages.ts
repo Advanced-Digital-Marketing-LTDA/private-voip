@@ -7,7 +7,7 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function page(name: string, title: string, body: string): string {
+function page(name: string, title: string, body: string, scripts: readonly string[] = ["/auth.js"]): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -15,7 +15,7 @@ function page(name: string, title: string, body: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(title)}</title>
-<script src="/auth.js" defer></script>
+${scripts.map((src) => `<script src="${src}" defer></script>`).join("\n")}
 </head>
 <body data-page="${name}">
 ${body}
@@ -46,7 +46,32 @@ export function homePage(label: string): string {
     "Private phone",
     `<h1>Private phone</h1>
 <p>Signed in with the passkey "${escapeHtml(label)}".</p>
-<button id="go" type="button">Sign out</button>`,
+<button id="go" type="button">Sign out</button>
+<section id="keys">
+<h2>Device keys</h2>
+<p id="keys-status">Checking this device's keys...</p>
+<p id="keys-error" role="alert"></p>
+<div id="keys-setup" hidden>
+<button id="setup-start" type="button">Set up encryption</button>
+</div>
+<div id="keys-recovery" hidden>
+<p>This is your recovery key. Save it in your password manager now: it's shown only once, and without it or an approved device your history can't be read.</p>
+<p><code id="recovery-text"></code></p>
+<label>Paste the recovery key back to confirm you saved it <input id="recovery-confirm" autocomplete="off" spellcheck="false"></label>
+<button id="setup-finish" type="button">Finish setup</button>
+</div>
+<div id="keys-pending" hidden>
+<p>This device's code is <strong id="my-code"></strong>. On a device that can already read your history, approve the device with this code. Or enter your recovery key here.</p>
+<label>Recovery key <input id="recovery-input" autocomplete="off" spellcheck="false"></label>
+<button id="recover-go" type="button">Use recovery key</button>
+<button id="pending-refresh" type="button">Check again</button>
+</div>
+<div id="keys-approved" hidden>
+<h3>Devices waiting for approval</h3>
+<ul id="pending-list"></ul>
+</div>
+</section>`,
+    ["/auth.js", "/keys.js"],
   );
 }
 
