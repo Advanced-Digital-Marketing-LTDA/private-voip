@@ -155,7 +155,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
         const started = await startRegistration(db, rp, (await body()).token);
         if (!started.ok) {
           throw started.reason === "busy"
-            ? new HttpError(429, "Too many sign-ins in progress; try again in a few minutes")
+            ? new HttpError(429, "Too many passkey additions in progress for this link; try again in a few minutes")
             : new HttpError(403, "This enrollment link is invalid, used or expired");
         }
         json(res, 200, started.options, { "set-cookie": cookie(FLOW_COOKIE, started.flowToken, FLOW_TTL_MS) });
@@ -177,8 +177,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
       path: "/api/auth/login/options",
       access: "public",
       async handle({ res }) {
-        const started = await startLogin(db, rp);
-        if (!started.ok) throw new HttpError(429, "Too many sign-ins in progress; try again in a few minutes");
+        const started = await startLogin(rp);
         json(res, 200, started.options, { "set-cookie": cookie(FLOW_COOKIE, started.flowToken, FLOW_TTL_MS) });
       },
     },

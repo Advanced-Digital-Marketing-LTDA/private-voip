@@ -4,10 +4,10 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
 import { createApp, FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
-import { hashToken, MAX_PENDING_FLOWS, newToken } from "../src/auth.js";
+import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/auth.js";
 import { migrate } from "../src/migrate.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
@@ -39,7 +39,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  await admin.query("truncate app.passkeys, app.sessions, app.enrollment_tokens, app.auth_flows cascade");
+  await admin.query("truncate app.passkeys, app.sessions, app.enrollment_tokens, app.auth_flows, app.used_login_challenges cascade");
 });
 
 /** A browser: keeps cookies and sends the app's own Origin on POSTs. */
@@ -241,7 +241,7 @@ test("sign-in is refused for an unknown passkey, another site, missing user veri
   passkey.verifyUser = true;
   assert.equal(browser.cookies.has(SESSION_COOKIE), false);
 
-  // The same signed answer can't be used twice: the flow is gone after one try...
+  // The same signed answer can't be used twice: its challenge is spent after one sign-in...
   // (A passkey that always reports counter 0, as synced ones do, so the counter can't catch it.)
   const synced = new SoftPasskey();
   synced.countSignatures = false;
@@ -276,14 +276,49 @@ test("signing out ends the session", async () => {
   assert.equal((await old.request("GET", "/api/session")).status, 401);
 });
 
-test("starting sign-ins is capped while too many are unfinished", async () => {
-  const browser = new Browser();
-  for (let i = 0; i < MAX_PENDING_FLOWS; i++) {
-    assert.equal((await browser.post("/api/auth/login/options")).status, 200);
+test("strangers starting sign-ins store nothing and can't lock the owner out", async () => {
+  const { passkey } = await signedIn();
+  const stranger = new Browser();
+  for (let i = 0; i < 200; i++) {
+    assert.equal((await stranger.post("/api/auth/login/options")).status, 200);
   }
-  assert.equal((await browser.post("/api/auth/login/options")).status, 429);
+  const stored = await admin.query("select (select count(*) from app.auth_flows)::int as flows, (select count(*) from app.used_login_challenges)::int as used");
+  assert.deepEqual(stored.rows[0], { flows: 0, used: 0 });
+  assert.equal((await new Browser().login(passkey)).status, 200);
+});
+
+test("a login flow cookie that was changed, or has expired, is refused", async () => {
+  const { passkey } = await signedIn();
+  const browser = new Browser();
+  const options = await browser.post("/api/auth/login/options");
+  const flow = browser.cookies.get(FLOW_COOKIE) ?? "";
+  const answer = passkey.get(options.data as any, ORIGIN);
+  const [challenge = "", expiresAt = "", mac = ""] = flow.split(".");
+  const later = `${challenge}.${Number(expiresAt) + 3_600_000}.${mac}`;
+  const other = new Browser();
+  other.cookies.set(FLOW_COOKIE, later);
+  assert.equal((await other.post("/api/auth/login/verify", { response: answer })).status, 400);
+
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + FLOW_TTL_MS + 1000 });
+  try {
+    assert.equal((await browser.post("/api/auth/login/verify", { response: answer })).status, 400);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(browser.cookies.has(SESSION_COOKIE), false);
+  assert.equal(other.cookies.has(SESSION_COOKIE), false);
+});
+
+test("adding passkeys is capped per enrollment link while too many are unfinished", async () => {
+  const token = await enrollmentToken();
+  const browser = new Browser();
+  for (let i = 0; i < MAX_FLOWS_PER_LINK; i++) {
+    assert.equal((await browser.post("/api/auth/register/options", { token })).status, 200);
+  }
+  assert.equal((await browser.post("/api/auth/register/options", { token })).status, 429);
+  assert.equal((await browser.post("/api/auth/register/options", { token: await enrollmentToken() })).status, 200);
   await admin.query("update app.auth_flows set expires_at = now() - interval '1 second'");
-  assert.equal((await browser.post("/api/auth/login/options")).status, 200);
+  assert.equal((await browser.post("/api/auth/register/options", { token })).status, 200);
 });
 
 test("the enroll command prints a one-time link that adds a passkey", async () => {

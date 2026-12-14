@@ -35,13 +35,20 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
         expires_at timestamptz not null
       );
 
-      -- One row per passkey ceremony in progress (register or log in), single use.
+      -- One row per passkey addition in progress, single use. Only enrollment link
+      -- holders can make one; logins keep their flow in a signed cookie instead.
       create table app.auth_flows (
         flow_hash       bytea primary key,
-        kind            text not null check (kind in ('register', 'login')),
+        kind            text not null check (kind = 'register'),
         challenge       text not null,
-        enrollment_hash bytea,
+        enrollment_hash bytea not null,
         expires_at      timestamptz not null
+      );
+
+      -- Login challenges already answered, kept until their flow would have expired.
+      create table app.used_login_challenges (
+        challenge_hash bytea primary key,
+        expires_at     timestamptz not null
       );
     `,
   },

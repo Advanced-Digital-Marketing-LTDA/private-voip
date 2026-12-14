@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -14,8 +14,8 @@ import type pg from "pg";
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const FLOW_TTL_MS = 5 * 60 * 1000;
 export const ENROLLMENT_TTL_MS = 15 * 60 * 1000;
-/** Ceremonies that may be in progress at once; anyone can start a login, so it's capped. */
-export const MAX_PENDING_FLOWS = 50;
+/** Passkey additions that one enrollment link may have in progress at once. */
+export const MAX_FLOWS_PER_LINK = 5;
 const RP_NAME = "Private phone";
 const USER_NAME = "owner";
 // One user, so one fixed user handle: registering again on the same authenticator
@@ -23,6 +23,10 @@ const USER_NAME = "owner";
 export const USER_ID = new TextEncoder().encode("private-voip:owner");
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const LABEL_MAX = 60;
+// Signs login flow cookies, so starting a login stores nothing and no stranger can fill
+// a table to lock the owner out. A new key on each start only ends logins in progress.
+const LOGIN_FLOW_KEY = randomBytes(32);
+const LOGIN_FLOW = /^([A-Za-z0-9_-]{16,128})\.(\d{13})\.([A-Za-z0-9_-]{43})$/;
 
 export interface RelyingParty {
   readonly appOrigin: string;
@@ -60,34 +64,45 @@ export async function createEnrollmentToken(db: pg.Pool): Promise<string> {
   return token;
 }
 
-async function startFlow(
-  db: pg.Pool,
-  kind: "register" | "login",
-  challenge: string,
-  enrollmentHash: Buffer | null,
-): Promise<string | null> {
+async function startRegistrationFlow(db: pg.Pool, challenge: string, enrollmentHash: Buffer): Promise<string | null> {
   await db.query("delete from auth_flows where expires_at <= now()");
-  const pending = await db.query<{ n: string }>("select count(*) as n from auth_flows");
-  if (Number(pending.rows[0]?.n) >= MAX_PENDING_FLOWS) return null;
+  const pending = await db.query<{ n: string }>("select count(*) as n from auth_flows where enrollment_hash = $1", [enrollmentHash]);
+  if (Number(pending.rows[0]?.n) >= MAX_FLOWS_PER_LINK) return null;
   const flow = newToken();
   await db.query(
-    "insert into auth_flows (flow_hash, kind, challenge, enrollment_hash, expires_at) values ($1, $2, $3, $4, now() + $5 * interval '1 millisecond')",
-    [hashToken(flow), kind, challenge, enrollmentHash, FLOW_TTL_MS],
+    "insert into auth_flows (flow_hash, kind, challenge, enrollment_hash, expires_at) values ($1, 'register', $2, $3, now() + $4 * interval '1 millisecond')",
+    [hashToken(flow), challenge, enrollmentHash, FLOW_TTL_MS],
   );
   return flow;
 }
 
+function loginFlowMac(challenge: string, expiresAt: string): Buffer {
+  return createHmac("sha256", LOGIN_FLOW_KEY).update(`login.${challenge}.${expiresAt}`).digest();
+}
+
+function signLoginFlow(challenge: string): string {
+  const expiresAt = String(Date.now() + FLOW_TTL_MS);
+  return `${challenge}.${expiresAt}.${loginFlowMac(challenge, expiresAt).toString("base64url")}`;
+}
+
+/** The challenge of a login flow cookie this server signed and that hasn't expired. */
+function readLoginFlow(flowToken: unknown): { challenge: string; expiresAt: number } | null {
+  if (typeof flowToken !== "string") return null;
+  const parts = LOGIN_FLOW.exec(flowToken);
+  if (parts === null) return null;
+  const [, challenge = "", expiresAt = "", mac = ""] = parts;
+  if (!timingSafeEqual(Buffer.from(mac, "base64url"), loginFlowMac(challenge, expiresAt))) return null;
+  if (Number(expiresAt) <= Date.now()) return null;
+  return { challenge, expiresAt: Number(expiresAt) };
+}
+
 /** Takes a flow out of the table, so its challenge can be answered once. */
-async function takeFlow(
-  db: pg.Pool,
-  kind: "register" | "login",
-  flowToken: unknown,
-): Promise<{ challenge: string; enrollmentHash: Buffer | null } | null> {
+async function takeRegistrationFlow(db: pg.Pool, flowToken: unknown): Promise<{ challenge: string; enrollmentHash: Buffer } | null> {
   const flowHash = hashToken(flowToken);
   if (flowHash === null) return null;
-  const row = await db.query<{ challenge: string; enrollment_hash: Buffer | null }>(
-    "delete from auth_flows where flow_hash = $1 and kind = $2 and expires_at > now() returning challenge, enrollment_hash",
-    [flowHash, kind],
+  const row = await db.query<{ challenge: string; enrollment_hash: Buffer }>(
+    "delete from auth_flows where flow_hash = $1 and kind = 'register' and expires_at > now() returning challenge, enrollment_hash",
+    [flowHash],
   );
   const flow = row.rows[0];
   return flow === undefined ? null : { challenge: flow.challenge, enrollmentHash: flow.enrollment_hash };
@@ -128,7 +143,7 @@ export async function startRegistration(
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
     timeout: FLOW_TTL_MS,
   });
-  const flowToken = await startFlow(db, "register", options.challenge, enrollmentHash);
+  const flowToken = await startRegistrationFlow(db, options.challenge, enrollmentHash);
   return flowToken === null ? { ok: false, reason: "busy" } : { ok: true, flowToken, options };
 }
 
@@ -148,8 +163,8 @@ export async function finishRegistration(
   response: unknown,
   label: unknown,
 ): Promise<{ sessionToken: string } | null> {
-  const flow = await takeFlow(db, "register", flowToken);
-  if (flow === null || flow.enrollmentHash === null) return null;
+  const flow = await takeRegistrationFlow(db, flowToken);
+  if (flow === null) return null;
   let credential;
   try {
     const result = await verifyRegistrationResponse({
@@ -193,12 +208,11 @@ export async function finishRegistration(
   }
 }
 
-export async function startLogin(db: pg.Pool, rp: RelyingParty): Promise<StartResult<PublicKeyCredentialRequestOptionsJSON>> {
+export async function startLogin(rp: RelyingParty): Promise<{ flowToken: string; options: PublicKeyCredentialRequestOptionsJSON }> {
   // No allowCredentials: the browser offers the passkeys it holds for this site, and the
   // server says nothing about which passkeys exist.
   const options = await generateAuthenticationOptions({ rpID: rp.rpID, userVerification: "required", timeout: FLOW_TTL_MS });
-  const flowToken = await startFlow(db, "login", options.challenge, null);
-  return flowToken === null ? { ok: false, reason: "busy" } : { ok: true, flowToken, options };
+  return { flowToken: signLoginFlow(options.challenge), options };
 }
 
 export async function finishLogin(
@@ -207,7 +221,7 @@ export async function finishLogin(
   flowToken: unknown,
   response: unknown,
 ): Promise<{ sessionToken: string } | null> {
-  const flow = await takeFlow(db, "login", flowToken);
+  const flow = readLoginFlow(flowToken);
   if (flow === null) return null;
   const id = (response as { id?: unknown } | null)?.id;
   if (typeof id !== "string") return rejected("login", "no credential id");
@@ -232,6 +246,13 @@ export async function finishLogin(
   } catch (err) {
     return rejected("login", err);
   }
+  // A signed answer counts once: its challenge is recorded until the flow would have expired.
+  await db.query("delete from used_login_challenges where expires_at <= now()");
+  const fresh = await db.query(
+    "insert into used_login_challenges (challenge_hash, expires_at) values ($1, to_timestamp($2 / 1000.0)) on conflict do nothing",
+    [createHash("sha256").update(flow.challenge).digest(), flow.expiresAt],
+  );
+  if (fresh.rowCount === 0) return rejected("login", "answer already used");
   await db.query("update passkeys set counter = $2, last_used_at = now() where id = $1", [id, newCounter]);
   return { sessionToken: await createSession(db, id) };
 }
