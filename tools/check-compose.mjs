@@ -92,6 +92,21 @@ function otherServiceProblems(name, service) {
   return problems;
 }
 
+/** A service that can reach postgres must not open any port to the host, whatever its number. */
+function sidecarProblems(name, service, pgNetworks) {
+  if (name === POSTGRES_SERVICE || !networkNames(service).some((n) => pgNetworks.includes(n))) {
+    return [];
+  }
+  const problems = [];
+  if (Array.isArray(service.ports) ? service.ports.length > 0 : service.ports !== undefined) {
+    problems.push(`${name}: shares a network with ${POSTGRES_SERVICE} and publishes ports (${JSON.stringify(service.ports)})`);
+  }
+  if (service.network_mode === "host") {
+    problems.push(`${name}: shares a network with ${POSTGRES_SERVICE} and uses the host network`);
+  }
+  return problems;
+}
+
 /** Returns one line per problem; an empty list means Postgres stays private. */
 export function findPublishedPostgres(composeText) {
   const doc = parse(composeText);
@@ -106,7 +121,7 @@ export function findPublishedPostgres(composeText) {
   const problems = postgresServiceProblems(pg, doc.networks ?? {});
   for (const [name, service] of Object.entries(services)) {
     if (service !== null && typeof service === "object") {
-      problems.push(...otherServiceProblems(name, service));
+      problems.push(...otherServiceProblems(name, service), ...sidecarProblems(name, service, networkNames(pg)));
     }
   }
   return problems;

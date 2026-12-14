@@ -93,8 +93,10 @@ jobs:
         run: |
           sed -i 's|^    build: ./deploy/postgres$|    build: ./deploy/postgres\n    ports: ["5432:5432"]|' docker-compose.yml
           grep -q '"5432:5432"' docker-compose.yml
-          if docker build -t voip-checks-bad -f tools/Dockerfile.checks .; then
+          if docker build --progress=plain -t voip-checks-bad -f tools/Dockerfile.checks . > build.log 2>&1; then
             echo "the checks image built although Postgres was published" >&2
             exit 1
           fi
+          # The build must fail because of the config check, not for some other reason.
+          grep -q 'config check failed: postgres: publishes ports' build.log || { cat build.log; exit 1; }
           git checkout docker-compose.yml

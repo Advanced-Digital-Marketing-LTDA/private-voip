@@ -34,6 +34,10 @@ const failing = {
   "a sidecar shares postgres's network": (d) => {
     d.services.proxy = { image: "alpine/socat", network_mode: "service:postgres", ports: ["9999:9999"] };
   },
+  "a proxy on postgres's network publishes another port": (d) => {
+    d.services.proxy = { image: "alpine/socat", networks: ["db", "default"], ports: ["15432:15432"] };
+  },
+  "the app, which reaches postgres, publishes a port": (d) => { d.services.app.ports = ["3000:3000"]; },
   "Coolify gives postgres a domain": (d) => { d.services.postgres.environment.SERVICE_URL_POSTGRES_5432 = ""; },
   "the postgres service is renamed": (d) => {
     d.services.database = d.services.postgres;

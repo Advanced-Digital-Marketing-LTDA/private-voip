@@ -16,7 +16,7 @@ Nothing in this stack touches other apps on the server: no host ports, no shared
 
 1. **Port check** (`tools/port-check.mjs`): after every deploy, GitHub Actions (`.github/workflows/deploy.yml`) connects to the server's port 5432 from outside. It passes only if the connection is refused; otherwise the workflow stops the app through Coolify's API and fails.
 2. **Startup check** (`server/src/dbSafety.ts`): the app exits before serving anything if its database user is a superuser, owns any table (directly or through a role), or can log in without a password (the app tries a login with a random wrong password; a server that lets it in fails the check). If the check can't run, the app doesn't start either.
-3. **Config check** (`tools/check-compose.mjs`): fails if `docker-compose.yml` publishes Postgres in any way: ports on `postgres`, port 5432 forwarded by any service, host network, a non-internal or external network, proxy labels, or a Coolify domain variable for it. It runs in CI and inside the `checks` image build on every Coolify deploy.
+3. **Config check** (`tools/check-compose.mjs`): fails if `docker-compose.yml` publishes Postgres in any way: ports on `postgres`, port 5432 forwarded by any service, any port published by a service on Postgres's network, host network, a non-internal or external network, proxy labels, or a Coolify domain variable for it. It runs in CI and inside the `checks` image build on every Coolify deploy.
 
 ## Roles
 
