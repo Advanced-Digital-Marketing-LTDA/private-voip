@@ -69,23 +69,23 @@ services:
     image: binwiederhier/ntfy:v2.38.4
     restart: unless-stopped
     command: serve
-    depends_on:
-      volume-guard:
-        condition: service_completed_successfully
+    # Not on the encrypted volume, so it still runs while the volume is locked and can
+    # deliver the unlock reminder. Messages stay in memory only (2 minutes); its disk holds
+    # only the user list built from the hashes below.
     environment:
       NTFY_BASE_URL: ${NTFY_BASE_URL}
       NTFY_LISTEN_HTTP: ":80"
       NTFY_BEHIND_PROXY: "true"
-      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
       NTFY_CACHE_DURATION: "2m"
       NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all
       # bcrypt hashes from `ntfy user hash`; '$' must be written as '$$'.
-      NTFY_AUTH_USERS: server:${NTFY_SERVER_HASH}:user,phone:${NTFY_PHONE_HASH}:user
+      NTFY_AUTH_USERS: server:${NTFY_SERVER_HASH}:user,phone:${NTFY_PHONE_HASH}:user,reminder:${NTFY_REMINDER_HASH}:user
       # The server may only publish to UnifiedPush topics; the phone may only read them.
-      NTFY_AUTH_ACCESS: server:up*:wo,phone:up*:ro
+      # The host's unlock reminder may only publish to "unlock"; the phone reads it.
+      NTFY_AUTH_ACCESS: server:up*:wo,phone:up*:ro,reminder:unlock:wo,phone:unlock:ro
     volumes:
-      - /srv/private-voip/ntfy:/var/lib/ntfy
+      - ntfy-auth:/var/lib/ntfy
     networks:
       - default
     expose:
@@ -94,3 +94,6 @@ services:
 networks:
   db:
     internal: true
+
+volumes:
+  ntfy-auth:

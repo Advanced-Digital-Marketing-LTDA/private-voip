@@ -6,8 +6,8 @@ The phone app runs as one Coolify Docker Compose resource on the Contabo server:
 | --- | --- |
 | `app` | Node server (`server/`). Before it starts it runs the startup check below; for now it only answers `GET /healthz`. |
 | `postgres` | Postgres 18.7 with the roles from `deploy/postgres/10-roles.sh`. Internal network only, no published port. |
-| `ntfy` | Private push server for the phone. |
-| `volume-guard` | Exits with an error if the encrypted volume isn't mounted, so `postgres` and `ntfy` never start on the plain disk. |
+| `ntfy` | Private push server for the phone. It isn't on the encrypted volume, so it can send the unlock reminder while the volume is locked. It keeps messages in memory only (2 minutes); its disk holds only the user list. |
+| `volume-guard` | Exits with an error if the encrypted volume isn't mounted, so `postgres` never starts on the plain disk. |
 | `checks` | Its image build runs the config check; Coolify's deploy fails if the check fails. |
 
 Nothing in this stack touches other apps on the server: no host ports, no shared networks, no changes to Traefik beyond the two domains Coolify adds for this resource.
@@ -38,7 +38,7 @@ The passphrase isn't stored on the server. After every server restart, unlock it
 sh deploy/luks/unlock.sh
 ```
 
-Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered).
+Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered). The unlock reminder below pushes to your phone 5 minutes after boot and every 30 minutes until the volume is unlocked.
 
 ### Check before creating it (changes nothing)
 
@@ -56,6 +56,20 @@ apt-get install cryptsetup             # only if `command -v cryptsetup` printed
 sh deploy/luks/create-volume.sh 20G
 ```
 
+### Unlock reminder (deploy/reminder)
+
+A systemd timer on the server runs `unlock-reminder.sh`: if `/srv/private-voip` has no marker file (volume locked), it publishes "Phone server is locked" to the ntfy topic `unlock` as user `reminder`, which may only publish there. Its password is in `/etc/private-voip/unlock-reminder.env` (root only, never in the repo or chat). Install it before the Coolify steps, since its hash goes into Coolify:
+
+```sh
+sh deploy/reminder/install.sh https://NTFY_HOST
+cat /etc/private-voip/unlock-reminder.env        # copy NTFY_REMINDER_PASSWORD for the next command
+docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash   # paste it; put the hash in Coolify as NTFY_REMINDER_HASH
+```
+
+On the phone, in the ntfy app, subscribe to topic `unlock` on `https://NTFY_HOST` with the `phone` user.
+
+Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sbin/private-voip-unlock-reminder` sends a reminder now.
+
 ## Coolify
 
 1. New resource → Docker Compose → this repo, branch `main`, base directory `/`, compose file `/docker-compose.yml`. Turn **Auto Deploy off**: deploys go through GitHub Actions so the port check runs after each one. Leave **Connect to Predefined Network** off.
@@ -68,7 +82,7 @@ sh deploy/luks/create-volume.sh 20G
    | `VOIP_OWNER_PASSWORD` | new password |
    | `VOIP_APP_PASSWORD` | new password (hex only: it goes into a URL) |
    | `NTFY_BASE_URL` | `https://NTFY_HOST` |
-   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, with each `$` written as `$$` |
+   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, with each `$` written as `$$` |
 
 4. Settings → API: turn on API access. Keys & Tokens → new token with **read** and **deploy** only, limited to this resource.
 

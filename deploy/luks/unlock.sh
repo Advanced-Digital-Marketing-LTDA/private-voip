@@ -1,6 +1,6 @@
 #!/bin/sh
 # Opens and mounts the encrypted volume after the server restarts (run as root).
-# Until this runs, the phone app's database and ntfy stay stopped.
+# Until this runs, the phone app's database stays stopped.
 #
 #   sh deploy/luks/unlock.sh
 #

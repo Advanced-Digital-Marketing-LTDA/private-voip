@@ -1,0 +1,9 @@
+[Unit]
+Description=Repeat the private-voip unlock reminder until the volume is unlocked
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target
