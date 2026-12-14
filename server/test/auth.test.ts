@@ -4,11 +4,13 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { runInNewContext } from "node:vm";
 import { after, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
 import { createApp, FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
 import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/auth.js";
 import { migrate } from "../src/migrate.js";
+import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
 
@@ -339,4 +341,76 @@ test("the enroll command prints a one-time link that adds a passkey", async () =
   assert.match(link, /^https:\/\/phone\.example\.com\/enroll#[A-Za-z0-9_-]{43}$/);
   const token = link.split("#")[1] ?? "";
   assert.equal((await new Browser().enroll(new SoftPasskey(), token)).status, 200);
+});
+
+// A browser credential like the one navigator.credentials returns: raw bytes, and a
+// toJSON() that fails the way Vanadium's did on GrapheneOS.
+function browserCredential(json: ReturnType<SoftPasskey["create"]> | ReturnType<SoftPasskey["get"]>) {
+  const bytes = (text: string) => new Uint8Array(Buffer.from(text, "base64url")).buffer;
+  const raw: Record<string, ArrayBuffer> = {};
+  for (const [key, value] of Object.entries(json.response)) {
+    if (typeof value === "string") raw[key] = bytes(value);
+  }
+  const transports = "transports" in json.response ? json.response.transports : undefined;
+  return {
+    id: json.id,
+    rawId: bytes(json.rawId),
+    type: json.type,
+    authenticatorAttachment: "platform",
+    response: { ...raw, ...(transports === undefined ? {} : { getTransports: () => transports }) },
+    getClientExtensionResults: () => ({}),
+    toJSON() {
+      throw new Error("PublicKeyCredential.toJSON: could not get authenticatorData");
+    },
+  };
+}
+
+/** Runs the sign-in page script for one page and presses its button; resolves where it navigates to. */
+async function runPage(page: "enroll" | "login", browser: Browser, passkey: SoftPasskey, hash = ""): Promise<string> {
+  let press: () => void = () => assert.fail("no click handler");
+  const navigated = new Promise<string>((resolve, reject) => {
+    const elements: Record<string, unknown> = {
+      go: { disabled: false, addEventListener: (_type: string, fn: () => void) => (press = fn) },
+      // The page shows errors here, so any error text fails the run straight away.
+      status: {
+        set textContent(text: string) {
+          if (text !== "") reject(new Error(`page showed: ${text}`));
+        },
+      },
+      label: { value: "Vanadium phone" },
+    };
+    const context = {
+      document: { getElementById: (id: string) => elements[id], body: { dataset: { page } } },
+      location: { hash, assign: resolve },
+      history: { replaceState() {} },
+      btoa,
+      PublicKeyCredential: { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o },
+      navigator: {
+        credentials: {
+          create: async ({ publicKey }: { publicKey: any }) => browserCredential(passkey.create(publicKey, ORIGIN)),
+          get: async ({ publicKey }: { publicKey: any }) => browserCredential(passkey.get(publicKey, ORIGIN)),
+        },
+      },
+      fetch: async (path: string, init: { method: string; body: string }) => {
+        const res = await browser.request(init.method, path, { body: JSON.parse(init.body) });
+        if (res.status !== 200) reject(new Error(`${path} answered ${res.status}: ${JSON.stringify(res.data)}`));
+        return { ok: res.status === 200, status: res.status, json: async () => res.data };
+      },
+    };
+    runInNewContext(AUTH_SCRIPT, context);
+  });
+  press();
+  return navigated;
+}
+
+test("the page script adds a passkey and signs in without the browser's toJSON()", async () => {
+  const passkey = new SoftPasskey();
+  const enrolling = new Browser();
+  assert.equal(await runPage("enroll", enrolling, passkey, `#${await enrollmentToken()}`), "/");
+  const saved = await admin.query("select label from app.passkeys");
+  assert.deepEqual(saved.rows, [{ label: "Vanadium phone" }]);
+
+  const browser = new Browser();
+  assert.equal(await runPage("login", browser, passkey), "/");
+  assert.equal((await browser.request("GET", "/api/session")).status, 200);
 });

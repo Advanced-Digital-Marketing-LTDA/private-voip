@@ -1,6 +1,7 @@
 // The sign-in pages. Plain HTML plus one same-origin script, no third-party code.
-// They use the browser's own WebAuthn JSON helpers (PublicKeyCredential.parse...FromJSON
-// and credential.toJSON()), which current Chrome and Firefox support.
+// They decode options with the browser's own PublicKeyCredential.parse...FromJSON and
+// encode the answer themselves: credential.toJSON() fails on some phones (Vanadium on
+// GrapheneOS: "could not get authenticatorData"), and the server needs only the raw fields.
 
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -73,12 +74,36 @@ export const AUTH_SCRIPT = `"use strict";
     return data;
   }
 
+  const b64url = (buf) =>
+    btoa(String.fromCharCode(...new Uint8Array(buf))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
+  // The JSON the server expects, read straight from the credential's raw fields.
+  function encode(credential) {
+    const r = credential.response;
+    const response = { clientDataJSON: b64url(r.clientDataJSON) };
+    if ("attestationObject" in r) {
+      response.attestationObject = b64url(r.attestationObject);
+      response.transports = typeof r.getTransports === "function" ? r.getTransports() : [];
+    } else {
+      response.authenticatorData = b64url(r.authenticatorData);
+      response.signature = b64url(r.signature);
+    }
+    return {
+      id: credential.id,
+      rawId: b64url(credential.rawId),
+      type: credential.type,
+      response,
+      clientExtensionResults: credential.getClientExtensionResults(),
+      authenticatorAttachment: credential.authenticatorAttachment ?? undefined,
+    };
+  }
+
   async function login() {
     const options = await post("/api/auth/login/options");
     const credential = await navigator.credentials.get({
       publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
     });
-    await post("/api/auth/login/verify", { response: credential.toJSON() });
+    await post("/api/auth/login/verify", { response: encode(credential) });
     location.assign("/");
   }
 
@@ -89,7 +114,7 @@ export const AUTH_SCRIPT = `"use strict";
     const credential = await navigator.credentials.create({
       publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
     });
-    await post("/api/auth/register/verify", { response: credential.toJSON(), label: $("label").value });
+    await post("/api/auth/register/verify", { response: encode(credential), label: $("label").value });
     history.replaceState(null, "", "/enroll");
     location.assign("/");
   }
