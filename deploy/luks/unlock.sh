@@ -18,7 +18,8 @@ fail() { echo "stopped: $*" >&2; exit 1; }
 ! mountpoint -q "$MOUNT" || fail "$MOUNT is already mounted"
 
 [ -e "/dev/mapper/$MAPPER" ] || cryptsetup open "$CONTAINER" "$MAPPER"
-mount "/dev/mapper/$MAPPER" "$MOUNT"
-[ -f "$MOUNT/.private-voip-encrypted" ] || { umount "$MOUNT"; fail "the volume opened but has no marker file; unmounted it"; }
+# On any failure below, lock the volume again so it isn't left open unmounted.
+mount "/dev/mapper/$MAPPER" "$MOUNT" || { cryptsetup close "$MAPPER"; fail "mount failed; locked the volume again"; }
+[ -f "$MOUNT/.private-voip-encrypted" ] || { umount "$MOUNT"; cryptsetup close "$MAPPER"; fail "the volume opened but has no marker file; locked it again"; }
 
 echo "unlocked: $MOUNT is mounted. Restart the phone app in Coolify."
