@@ -1,6 +1,6 @@
 #!/bin/sh
 # Pushes "unlock the server" to the phone while the encrypted volume is locked.
-# Runs from unlock-reminder.timer every 30 minutes; does nothing once the volume is mounted.
+# Runs from unlock-reminder.timer every 4 hours; does nothing once the volume is mounted.
 # It doesn't touch the encrypted volume: ntfy runs without it, so the push still goes out.
 set -eu
 

@@ -38,7 +38,7 @@ The passphrase isn't stored on the server. After every server restart, unlock it
 sh deploy/luks/unlock.sh
 ```
 
-Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered). The unlock reminder below pushes to your phone 5 minutes after boot and every 30 minutes until the volume is unlocked.
+Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered). The unlock reminder below pushes to your phone 5 minutes after boot and every 4 hours until the volume is unlocked.
 
 ### Check before creating it (changes nothing)
 
