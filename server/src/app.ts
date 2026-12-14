@@ -12,6 +12,8 @@ import {
   type RelyingParty,
   type Session,
 } from "./auth.js";
+import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, setUpAccount } from "./devices.js";
+import { KEYS_SCRIPT } from "./keysClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
 
 export const SESSION_COOKIE = "__Host-session";
@@ -206,6 +208,33 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
       access: "session",
       handle: async ({ res, session }) => json(res, 200, { passkey: session?.label }),
     },
+    {
+      method: "GET",
+      path: "/keys.js",
+      access: "session",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", KEYS_SCRIPT),
+    },
+    { method: "GET", path: "/api/keys", access: "session", handle: async ({ res, session }) => json(res, 200, await keyState(db, session!)) },
+    { method: "GET", path: "/api/devices", access: "session", handle: async ({ res, session }) => json(res, 200, await listDevices(db, session!)) },
+    ...(
+      [
+        ["/api/keys/setup", setUpAccount],
+        ["/api/devices/hello", hello],
+        ["/api/devices/prove", prove],
+        ["/api/devices/approve", approve],
+        ["/api/devices/recover", recover],
+        ["/api/devices/reject", reject],
+      ] as const
+    ).map(
+      ([path, step]): Route => ({
+        method: "POST",
+        path,
+        access: "session",
+        async handle({ res, session, body }) {
+          json(res, 200, (await step(db, session!, await body())) ?? { ok: true });
+        },
+      }),
+    ),
     { method: "GET", path: "/", access: "session", handle: async ({ res, session }) => html(res, homePage(session?.label ?? "")) },
   ];
 
@@ -239,7 +268,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
     routes,
     handle(req, res) {
       dispatch(req, res).catch((err: unknown) => {
-        if (err instanceof HttpError) {
+        if (err instanceof HttpError || err instanceof DeviceError) {
           if (!res.headersSent) json(res, err.status, { error: err.message });
           return;
         }

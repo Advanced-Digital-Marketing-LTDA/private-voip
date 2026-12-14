@@ -36,6 +36,10 @@ export interface RelyingParty {
 export interface Session {
   readonly passkeyId: string;
   readonly label: string;
+  /** SHA-256 of the session token, the session's key in the database. */
+  readonly tokenHash: Buffer;
+  /** The device this session acts for, or null until the page has picked one. */
+  readonly deviceId: string | null;
 }
 
 /** 32 random bytes, base64url. */
@@ -164,9 +168,10 @@ export async function startRegistration(
   return flowToken === null ? { ok: false, reason: "busy" } : { ok: true, flowToken, options };
 }
 
-function cleanLabel(label: unknown): string {
+/** Strips control characters and trims to the label limit; empty becomes the fallback. */
+export function cleanLabel(label: unknown, fallback = `Passkey added ${new Date().toISOString().slice(0, 10)}`): string {
   const text = typeof label === "string" ? label.replace(/\p{C}/gu, "").trim().slice(0, LABEL_MAX) : "";
-  return text === "" ? `Passkey added ${new Date().toISOString().slice(0, 10)}` : text;
+  return text === "" ? fallback : text;
 }
 
 /**
@@ -278,14 +283,14 @@ export async function finishLogin(
 export async function findSession(db: pg.Pool, sessionToken: unknown): Promise<Session | null> {
   const tokenHash = hashToken(sessionToken);
   if (tokenHash === null) return null;
-  const row = await db.query<{ passkey_id: string; label: string }>(
-    `select s.passkey_id, p.label
+  const row = await db.query<{ passkey_id: string; label: string; device_id: string | null }>(
+    `select s.passkey_id, p.label, s.device_id
        from sessions s join passkeys p on p.id = s.passkey_id
       where s.token_hash = $1 and s.expires_at > now()`,
     [tokenHash],
   );
   const s = row.rows[0];
-  return s === undefined ? null : { passkeyId: s.passkey_id, label: s.label };
+  return s === undefined ? null : { passkeyId: s.passkey_id, label: s.label, tokenHash, deviceId: s.device_id };
 }
 
 export async function endSession(db: pg.Pool, sessionToken: unknown): Promise<void> {

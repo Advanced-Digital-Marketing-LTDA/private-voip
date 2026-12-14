@@ -106,3 +106,13 @@ There is no sign-up page. Every route except `/healthz`, `/login`, `/enroll`, `/
 2. It prints a link like `https://APP_HOST/enroll#…`. Open it within 15 minutes on the device that should hold the passkey, name the passkey, and add it. The link works once.
 
 Sessions last 30 days; **Sign out** on the home page ends one.
+
+## Device keys and the recovery key (PHONE-4)
+
+Your history will be readable only on devices you approve. Nothing to set in Coolify; the deploy adds two tables.
+
+1. **First device:** sign in, then **Set up encryption** on the home page. It shows a recovery key once. Save it in your password manager, paste it back, and press **Finish setup**.
+2. **Another device or browser:** sign in there. It shows an eight-character code and waits. On a device that's already approved, the home page lists it with its code; press **Approve** only if the codes match. Or enter the recovery key on the new device instead.
+3. **Reject** removes a device that's waiting.
+
+The server keeps only public keys and sealed copies of the account key. A device's own key stays in that browser's storage, so clearing the site data makes the browser a new device that needs approving again. Losing every approved device and the recovery key means losing the history.

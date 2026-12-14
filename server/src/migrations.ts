@@ -52,4 +52,39 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       );
     `,
   },
+  {
+    id: 2,
+    name: "device keys and recovery key",
+    sql: `
+      -- The account key pair: texts will be sealed to its public key. The server never sees
+      -- the private key; devices and the recovery key each hold a sealed copy of it.
+      create table app.account_key (
+        id                     int primary key default 1 check (id = 1),
+        public_key             bytea not null,
+        -- The private key encrypted with a key derived from the recovery key.
+        recovery_wrap          bytea not null,
+        -- SHA-256 of a value derived from the recovery key, so a device can show it holds it.
+        recovery_verifier_hash bytea not null,
+        created_at             timestamptz not null default now()
+      );
+
+      create table app.devices (
+        id                  text primary key,
+        public_key          bytea not null unique,
+        label               text not null,
+        -- The account private key sealed to this device's public key; null while pending.
+        wrapped_account_key bytea,
+        approved_via        text check (approved_via in ('setup', 'device', 'recovery')),
+        approved_by         text references app.devices (id) on delete set null,
+        approved_at         timestamptz,
+        created_at          timestamptz not null default now(),
+        last_seen_at        timestamptz not null default now(),
+        check ((wrapped_account_key is null) = (approved_via is null)),
+        check ((wrapped_account_key is null) = (approved_at is null))
+      );
+
+      -- The device a session acts for, once the browser has shown it holds that device's key.
+      alter table app.sessions add column device_id text references app.devices (id) on delete set null;
+    `,
+  },
 ];
