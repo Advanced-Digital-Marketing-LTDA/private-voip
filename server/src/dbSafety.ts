@@ -56,15 +56,14 @@ export async function findUnsafeDatabaseUser(databaseUrl: string): Promise<strin
 }
 
 async function logsInWithoutPassword(databaseUrl: string): Promise<boolean> {
+  // Same connection string, including TLS and other options, so the probe takes the
+  // same authentication path as the app; only the password changes, to a random one
+  // that can't be the real one: a server that checks the password refuses it, a
+  // server that trusts the connection lets it in.
   const url = new URL(databaseUrl);
+  url.password = randomBytes(32).toString("hex");
   const probe = new pg.Client({
-    host: url.hostname,
-    port: url.port === "" ? 5432 : Number(url.port),
-    database: decodeURIComponent(url.pathname.slice(1)),
-    user: decodeURIComponent(url.username),
-    // A random password that can't be the real one: a server that checks the
-    // password refuses it, a server that trusts the connection lets it in.
-    password: randomBytes(32).toString("base64url"),
+    connectionString: url.toString(),
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
   try {

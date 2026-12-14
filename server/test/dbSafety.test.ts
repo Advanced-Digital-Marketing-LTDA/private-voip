@@ -85,6 +85,18 @@ describe("startup check on the app's database user", () => {
     assert.deepEqual(problems, ["database user t_nopass can log in without a password"]);
   });
 
+  test("the password probe keeps the connection string's options", async () => {
+    // The URL's own host and port point at the server that checks passwords; the
+    // port option sends every connection to the server that trusts them. A probe
+    // that dropped the options would ask the wrong server and pass.
+    const trust = new URL(trustAdminUrl);
+    const u = new URL(withUser(appUrl, "t_nopass", "set-but-not-asked"));
+    u.pathname = trust.pathname;
+    u.searchParams.set("port", trust.port);
+    const problems = await findUnsafeDatabaseUser(u.toString());
+    assert.deepEqual(problems, ["database user t_nopass can log in without a password"]);
+  });
+
   test("an unreachable database throws instead of passing", async () => {
     const u = new URL(appUrl);
     u.port = "1";
