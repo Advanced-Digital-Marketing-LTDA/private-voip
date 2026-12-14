@@ -14,6 +14,12 @@ if (problems.length > 0) {
 }
 
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 5000 });
+// An idle connection that the database drops (a restart, for example) is reported here,
+// outside any query; without a listener Node would stop the app. The pool drops that
+// connection itself, and the next query opens a new one.
+pool.on("error", (err) => {
+  console.error(JSON.stringify({ event: "db_pool_error", message: String(err) }));
+});
 
 const server = createServer((req, res) => {
   if (req.method === "GET" && req.url === "/healthz") {

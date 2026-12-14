@@ -60,8 +60,14 @@ async function logsInWithoutPassword(databaseUrl: string): Promise<boolean> {
   // same authentication path as the app; only the password changes, to a random one
   // that can't be the real one: a server that checks the password refuses it, a
   // server that trusts the connection lets it in.
+  // node-postgres takes a password query parameter over the URL's own password, so
+  // that one is replaced too.
   const url = new URL(databaseUrl);
-  url.password = randomBytes(32).toString("hex");
+  const wrongPassword = randomBytes(32).toString("hex");
+  url.password = wrongPassword;
+  if (url.searchParams.has("password")) {
+    url.searchParams.set("password", wrongPassword);
+  }
   const probe = new pg.Client({
     connectionString: url.toString(),
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,

@@ -97,6 +97,15 @@ describe("startup check on the app's database user", () => {
     assert.deepEqual(problems, ["database user t_nopass can log in without a password"]);
   });
 
+  test("the password probe replaces a password given as a query parameter", async () => {
+    // node-postgres prefers ?password= over the URL's own password, so a probe that
+    // only changed the URL's password would log in with the real one and fail a safe user.
+    const app = new URL(appUrl);
+    const u = new URL(appUrl);
+    u.searchParams.set("password", decodeURIComponent(app.password));
+    assert.deepEqual(await findUnsafeDatabaseUser(u.toString()), []);
+  });
+
   test("an unreachable database throws instead of passing", async () => {
     const u = new URL(appUrl);
     u.port = "1";
