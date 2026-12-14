@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import pg from "pg";
+import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
 
@@ -21,21 +22,8 @@ pool.on("error", (err) => {
   console.error(JSON.stringify({ event: "db_pool_error", message: String(err) }));
 });
 
-const server = createServer((req, res) => {
-  if (req.method === "GET" && req.url === "/healthz") {
-    pool.query("select 1").then(
-      () => {
-        res.writeHead(200, { "content-type": "text/plain" }).end("ok");
-      },
-      (err: unknown) => {
-        console.error(JSON.stringify({ event: "healthz_db_error", message: String(err) }));
-        res.writeHead(503, { "content-type": "text/plain" }).end("database unavailable");
-      },
-    );
-    return;
-  }
-  res.writeHead(404, { "content-type": "text/plain" }).end("not found");
-});
+const app = createApp(pool, config);
+const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {
   console.log(JSON.stringify({ event: "listening", port: config.port }));

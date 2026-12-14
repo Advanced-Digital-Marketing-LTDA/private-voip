@@ -79,9 +79,10 @@ Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sb
    | Variable | Value |
    | --- | --- |
    | `POSTGRES_SUPERUSER_PASSWORD` | new password |
-   | `VOIP_OWNER_PASSWORD` | new password |
+   | `VOIP_OWNER_PASSWORD` | new password (hex only: it goes into a URL) |
    | `VOIP_APP_PASSWORD` | new password (hex only: it goes into a URL) |
    | `NTFY_BASE_URL` | `https://NTFY_HOST` |
+   | `APP_ORIGIN` | `https://APP_HOST` (passkeys are tied to it, so changing it later means adding passkeys again) |
    | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, with each `$` written as `$$` |
 
 4. Settings → API: turn on API access. Keys & Tokens → new token with **read** and **deploy** only, limited to this resource.
@@ -96,3 +97,12 @@ Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sb
 | `SERVER_ADDRESS` | secret | the server's public IP address (not a domain behind a proxy) |
 
 Then run the **deploy** workflow (Actions → deploy → Run workflow).
+
+## Passkeys (PHONE-3)
+
+There is no sign-up page. Every route except `/healthz`, `/login`, `/enroll`, `/auth.js` and the passkey steps under `/api/auth/` answers 401 without a passkey session. To add a passkey, first or later (for example after losing one):
+
+1. Coolify → the resource → Terminal → the `app` container, then run `node dist/src/bin/enroll.js`.
+2. It prints a link like `https://APP_HOST/enroll#…`. Open it within 15 minutes on the device that should hold the passkey, name the passkey, and add it. The link works once.
+
+Sessions last 30 days; **Sign out** on the home page ends one.

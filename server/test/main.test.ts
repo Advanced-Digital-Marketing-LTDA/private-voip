@@ -30,7 +30,7 @@ async function freePort(): Promise<number> {
 
 async function startApp(port: number): Promise<ChildProcess> {
   const child = spawn(process.execPath, [mainPath], {
-    env: { ...process.env, PORT: String(port), DATABASE_URL: appUrl },
+    env: { ...process.env, PORT: String(port), DATABASE_URL: appUrl, APP_ORIGIN: "https://phone.example.com" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   let out = "";

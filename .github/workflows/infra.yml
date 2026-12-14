@@ -74,19 +74,25 @@ jobs:
           npm ci --ignore-scripts
           npm test
 
-      - name: The app container refuses to start as a superuser and starts as voip_app
+      - name: The app container refuses to start as a superuser, migrates as voip_owner and starts as voip_app
         run: |
           set +e
-          docker run --rm --network host -e PORT=3000 \
+          docker run --rm --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 \
             -e DATABASE_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" voip-app > refused.log 2>&1
           code=$?
           set -e
           cat refused.log
           [ "$code" = 1 ] && grep -q startup_refused refused.log
 
-          docker run -d --name app --network host -e PORT=3000 \
+          docker run --rm --network host \
+            -e MIGRATION_DATABASE_URL="postgres://voip_owner:$OWNER_PW_IN_URL@127.0.0.1:55432/voip" \
+            voip-app node dist/src/bin/migrate.js
+
+          docker run -d --name app --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 \
             -e DATABASE_URL="postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" voip-app
           timeout 30 sh -c 'until curl -fsS http://127.0.0.1:3000/healthz; do sleep 1; done'
+          # The built image keeps every other route behind a passkey session.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/session)" = 401 ]
           docker logs app
 
       - name: The checks image fails to build when docker-compose.yml publishes Postgres

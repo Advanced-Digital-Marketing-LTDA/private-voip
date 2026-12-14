@@ -53,15 +53,33 @@ services:
       timeout: 5s
       retries: 12
 
+  # Applies schema changes as the schema's owner, then exits; the app starts after it.
+  migrate:
+    build: ./server
+    command: ["node", "dist/src/bin/migrate.js"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MIGRATION_DATABASE_URL: postgres://voip_owner:${VOIP_OWNER_PASSWORD}@postgres:5432/voip
+    networks:
+      - db
+    exclude_from_hc: true
+
   app:
     build: ./server
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       PORT: "3000"
       DATABASE_URL: postgres://voip_app:${VOIP_APP_PASSWORD}@postgres:5432/voip
+      # Passkeys are bound to this origin, e.g. https://phone.example.com.
+      APP_ORIGIN: ${APP_ORIGIN}
     networks:
       - db
       - default
