@@ -8,6 +8,11 @@ import { parse } from "yaml";
 
 const POSTGRES_SERVICE = "postgres";
 const POSTGRES_PORT = 5432;
+// Coolify resource ids are lowercase letters and digits (24 today). The length floor keeps
+// short shared names such as "coolify" from ever counting as this resource's network.
+const RESOURCE_ID = /^[a-z0-9]{20,}$/;
+// Coolify adds bookkeeping labels such as coolify.managed to every service it deploys.
+const COOLIFY_LABEL = /^coolify\./;
 
 function inRange(text, port) {
   const [from, to = from] = String(text).split("-").map(Number);
@@ -44,8 +49,23 @@ function envKeys(service) {
   return Array.isArray(env) ? env.map((e) => String(e).split("=")[0]) : Object.keys(env);
 }
 
+function labelKeys(labels) {
+  if (Array.isArray(labels)) {
+    return labels.map((l) => String(l).split("=")[0]);
+  }
+  return labels !== null && typeof labels === "object" ? Object.keys(labels) : [String(labels)];
+}
+
+/**
+ * Coolify joins every service to a network named after the resource id and declares it
+ * external. Only that one network is accepted, and only when the deploy passed that id in.
+ */
+function isResourceNetwork(name, net, resourceId) {
+  return resourceId !== undefined && name === resourceId && (net.name === undefined || net.name === resourceId);
+}
+
 /** Problems on the postgres service itself. */
-function postgresServiceProblems(pg, declaredNetworks) {
+function postgresServiceProblems(pg, declaredNetworks, resourceId) {
   const problems = [];
   if (pg.ports !== undefined && !(Array.isArray(pg.ports) && pg.ports.length === 0)) {
     problems.push(`${POSTGRES_SERVICE}: publishes ports (${JSON.stringify(pg.ports)})`);
@@ -54,14 +74,19 @@ function postgresServiceProblems(pg, declaredNetworks) {
     problems.push(`${POSTGRES_SERVICE}: sets network_mode "${pg.network_mode}"`);
   }
   if (pg.labels !== undefined) {
-    problems.push(`${POSTGRES_SERVICE}: has labels, which can route proxy traffic to it`);
+    const routing = labelKeys(pg.labels).filter((key) => !COOLIFY_LABEL.test(key));
+    if (routing.length > 0) {
+      problems.push(`${POSTGRES_SERVICE}: has labels other than Coolify's own, which can route proxy traffic to it (${routing.join(", ")})`);
+    }
   }
   for (const name of networkNames(pg)) {
     const net = declaredNetworks[name];
     if (net === undefined || net === null) {
       problems.push(`${POSTGRES_SERVICE}: network "${name}" isn't declared as internal`);
     } else if (net.external) {
-      problems.push(`${POSTGRES_SERVICE}: network "${name}" is external (shared with other stacks)`);
+      if (!isResourceNetwork(name, net, resourceId)) {
+        problems.push(`${POSTGRES_SERVICE}: network "${name}" is external (shared with other stacks)`);
+      }
     } else if (net.internal !== true) {
       problems.push(`${POSTGRES_SERVICE}: network "${name}" isn't internal`);
     }
@@ -107,8 +132,14 @@ function sidecarProblems(name, service, pgNetworks) {
   return problems;
 }
 
-/** Returns one line per problem; an empty list means Postgres stays private. */
-export function findPublishedPostgres(composeText) {
+/**
+ * Returns one line per problem; an empty list means Postgres stays private.
+ * `resourceId` is the Coolify resource id when the check runs inside a Coolify build.
+ */
+export function findPublishedPostgres(composeText, { resourceId } = {}) {
+  if (resourceId !== undefined && !RESOURCE_ID.test(resourceId)) {
+    return [`"${resourceId}" isn't a Coolify resource id`];
+  }
   const doc = parse(composeText);
   const services = doc?.services;
   if (services === null || typeof services !== "object") {
@@ -118,7 +149,7 @@ export function findPublishedPostgres(composeText) {
   if (pg === null || typeof pg !== "object") {
     return [`there is no "${POSTGRES_SERVICE}" service, so this check can't tell which service is the database`];
   }
-  const problems = postgresServiceProblems(pg, doc.networks ?? {});
+  const problems = postgresServiceProblems(pg, doc.networks ?? {}, resourceId);
   for (const [name, service] of Object.entries(services)) {
     if (service !== null && typeof service === "object") {
       problems.push(...otherServiceProblems(name, service), ...sidecarProblems(name, service, networkNames(pg)));
@@ -142,7 +173,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.error("usage: node tools/check-compose.mjs <compose .yml file inside the current directory>");
     process.exit(2);
   }
-  const problems = findPublishedPostgres(readFileSync(file, "utf8"));
+  // Set by Coolify's build through tools/Dockerfile.checks; unset in CI and local runs.
+  const resourceId = process.env.COOLIFY_RESOURCE_UUID || undefined;
+  const problems = findPublishedPostgres(readFileSync(file, "utf8"), { resourceId });
   if (problems.length > 0) {
     for (const p of problems) {
       console.error(`config check failed: ${p}`);

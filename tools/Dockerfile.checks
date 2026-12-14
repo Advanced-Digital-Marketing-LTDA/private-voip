@@ -5,5 +5,7 @@ COPY tools/package.json tools/package-lock.json tools/check-compose.mjs ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY docker-compose.yml ./
 USER node
+# Coolify's own resource id, so the check accepts Coolify's network for this resource and no other.
+ARG COOLIFY_RESOURCE_UUID
 RUN node check-compose.mjs docker-compose.yml
 CMD ["node", "-e", ""]
