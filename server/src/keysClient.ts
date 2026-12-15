@@ -88,8 +88,20 @@ export const KEYS_SCRIPT = `"use strict";
 
   // The recovery key as text: 53 characters in groups of four, with a check byte so a typo
   // is caught before anything else happens.
+  // CRC-8 (polynomial 0x07) as the check byte. Unlike a byte of a hash, which misses 1 typo
+  // in 256, it catches every error of up to 8 bits in a row, so one mistyped character
+  // (5 bits) is always caught.
+  function crc8(bytes) {
+    let c = 0;
+    for (const b of bytes) {
+      c ^= b;
+      for (let i = 0; i < 8; i++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 255 : (c << 1) & 255;
+    }
+    return c;
+  }
+
   async function recoveryText(key) {
-    const bytes = concat(key, (await sha256(key)).slice(0, 1));
+    const bytes = concat(key, Uint8Array.of(crc8(key)));
     let bits = 0, n = 0, out = "";
     for (const b of bytes) {
       bits = (bits << 8) | b; n += 8;
@@ -114,7 +126,7 @@ export const KEYS_SCRIPT = `"use strict";
     }
     if (bits !== 0) throw bad;
     const key = Uint8Array.from(bytes.slice(0, RECOVERY_BYTES));
-    if ((await sha256(key))[0] !== bytes[RECOVERY_BYTES]) throw bad;
+    if (crc8(key) !== bytes[RECOVERY_BYTES]) throw bad;
     return key;
   }
 

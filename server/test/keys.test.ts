@@ -160,12 +160,21 @@ test("a recovery key reads back however it's typed, and one wrong character is c
     assert.match(text, /^([0-9A-Z]{4}-){13}[0-9A-Z]$/);
     assert.deepEqual(Buffer.from(await K.parseRecovery(text)), key);
     assert.deepEqual(Buffer.from(await K.parseRecovery(` ${text.toLowerCase().replaceAll("-", " ")} `)), key);
-    const chars = [...text];
-    const at = chars.findIndex((c, n) => n === randomInt(0, chars.length) && c !== "-");
-    const pos = at < 0 ? 0 : at;
-    chars[pos] = chars[pos] === "7" ? "8" : "7";
-    await assert.rejects(K.parseRecovery(chars.join("")));
     await assert.rejects(K.parseRecovery(text.slice(0, -1)));
+  }
+});
+
+test("every single-character typo in a recovery key is caught, wherever it is", async () => {
+  const BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  for (let i = 0; i < 3; i++) {
+    const text: string = await K.recoveryText(randomBytes(32));
+    for (let pos = 0; pos < text.length; pos++) {
+      if (text[pos] === "-") continue;
+      for (const c of BASE32) {
+        if (c === text[pos]) continue;
+        await assert.rejects(K.parseRecovery(text.slice(0, pos) + c + text.slice(pos + 1)), `typo ${c} at ${pos}`);
+      }
+    }
   }
 });
 
