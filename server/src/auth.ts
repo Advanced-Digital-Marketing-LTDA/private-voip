@@ -237,9 +237,11 @@ export async function startLogin(
   // Names the saved passkeys: Proton Pass on Android (GrapheneOS, Vanadium) didn't answer
   // a sign-in that left the list empty. The ids are random handles that can't sign in.
   const saved = await db.query<{ id: string; transports: string[] }>("select id, transports from passkeys");
+  // Asks with "preferred", as webauthn.io does: Proton Pass on Android shows the passkey but
+  // never answers a "required" sign-in. finishLogin still refuses an answer without verification.
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
-    userVerification: "required",
+    userVerification: "preferred",
     timeout: FLOW_TTL_MS,
     allowCredentials: saved.rows.map((r) => ({ id: r.id, transports: r.transports })),
   });
