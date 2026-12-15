@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -66,6 +66,7 @@ async function startApp(port: number): Promise<ChildProcess> {
 let app: ChildProcess | undefined;
 after(() => {
   app?.kill("SIGKILL");
+  rmSync(secrets, { recursive: true, force: true });
 });
 
 test("the app keeps running and recovers when the database drops an idle connection", async () => {

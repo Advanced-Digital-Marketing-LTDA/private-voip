@@ -51,7 +51,8 @@ async function setAccountKey(): Promise<void> {
 
 beforeEach(async () => {
   await admin.query("truncate app.messages, app.account_key cascade");
-  await admin.query("update app.inbound_sync set synced_through = now()");
+  // Receiving "started" long ago, so the catch-up tests' dated texts all count.
+  await admin.query("update app.inbound_sync set started_at = '2026-01-01T00:00:00Z', synced_through = now()");
   await setAccountKey();
 });
 
@@ -385,6 +386,20 @@ test("a catch-up that fails part way keeps the mark where it was, and the next r
   assert.deepEqual(await catchUp(pool, TWILIO, working.fetch, () => now), { checked: 2, stored: 1 });
   assert.deepEqual((await rows()).map((r) => r.twilio_sid), [sid(1), sid(2)]);
   assert.equal((await syncedThrough())?.toISOString(), now.toISOString());
+});
+
+test("the first catch-up skips texts from before the app started receiving texts", async () => {
+  await admin.query("update app.inbound_sync set started_at = '2026-12-15T10:00:00Z', synced_through = '2026-12-15T10:00:00Z'");
+  const twilio = fakeTwilio([
+    {
+      messages: [
+        twilioMessage({ sid: sid(1), sent: "Tue, 15 Dec 2026 09:59:59 +0000" }),
+        twilioMessage({ sid: sid(2), sent: "Tue, 15 Dec 2026 10:00:00 +0000" }),
+      ],
+    },
+  ]);
+  assert.deepEqual(await catchUp(pool, TWILIO, twilio.fetch), { checked: 2, stored: 1 });
+  assert.deepEqual((await rows()).map((r) => r.twilio_sid), [sid(2)]);
 });
 
 test("the mark never moves back", async () => {

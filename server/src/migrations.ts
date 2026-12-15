@@ -110,9 +110,11 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       -- app existed aren't copied in.
       create table app.inbound_sync (
         id              int primary key default 1 check (id = 1),
+        -- When the app started receiving texts; the catch-up never imports older ones.
+        started_at      timestamptz not null,
         synced_through  timestamptz not null
       );
-      insert into app.inbound_sync (synced_through) values (now());
+      insert into app.inbound_sync (started_at, synced_through) values (now(), now());
     `,
   },
 ];

@@ -49,7 +49,8 @@ export const CATCH_UP_EVERY_MS = 5 * 60 * 1000;
 
 /**
  * Lists the texts Twilio received for this number since the last finished catch-up
- * (less an overlap) and stores any that aren't here yet. The mark only moves once every
+ * (less an overlap, but never from before the app started receiving texts) and stores
+ * any that aren't here yet. The mark only moves once every
  * page was read and every text stored, so a run that fails part way is simply redone.
  */
 export async function catchUp(
@@ -59,14 +60,19 @@ export async function catchUp(
   now: () => Date = () => new Date(),
 ): Promise<{ checked: number; stored: number }> {
   const startedAt = now();
-  const mark = await db.query<{ synced_through: Date }>("select synced_through from app.inbound_sync where id = 1");
-  const syncedThrough = mark.rows[0]?.synced_through;
-  if (syncedThrough === undefined) throw new Error("app.inbound_sync has no row");
+  const mark = await db.query<{ started_at: Date; synced_through: Date }>(
+    "select started_at, synced_through from app.inbound_sync where id = 1",
+  );
+  const row = mark.rows[0];
+  if (row === undefined) throw new Error("app.inbound_sync has no row");
+  const { started_at: receivingSince, synced_through: syncedThrough } = row;
   let checked = 0;
   let stored = 0;
   for await (const m of listMessagesTo(config, new Date(syncedThrough.getTime() - OVERLAP_MS), fetchFn)) {
     checked++;
     if (m.direction !== "inbound" || m.status !== "received" || m.to !== config.phoneNumber) continue;
+    // Texts from before this app received any are not "missed while down".
+    if (m.dateSent !== null && m.dateSent < receivingSince) continue;
     const known = await db.query("select 1 from app.messages where twilio_sid = $1", [m.sid]);
     if (known.rowCount !== 0) continue;
     const result = await storeInbound(db, m, m.dateSent, "catch-up");
