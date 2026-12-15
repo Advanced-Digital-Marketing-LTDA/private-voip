@@ -122,11 +122,15 @@ test("the signature matches the one the twilio package (6.4.0) computes for the 
     Body: "héllo & 🙂=x",
     NumMedia: "0",
   });
-  for (const v of ["b", "a", "b"]) params.append("Multi", v);
+  for (const v of ["b", "a", "b", "B"]) params.append("Multi", v);
+  // Names that differ only by case: Twilio sorts by code unit, so "Zeta" comes before "alpha".
+  params.append("zeta", "1");
+  params.append("Zeta", "2");
+  params.append("alpha", "3");
   // getExpectedTwilioSignature("test-shared-key-secret", url, params, "HMAC_SHA256") from the package.
   assert.equal(
     expectedSignature("test-shared-key-secret", "https://phone.example.com/twilio/sms?x=1", params),
-    "6r7ciZM9CClx1eTfxNlPgaECkzshS/Ka8ibWGrpHGCw=",
+    "comkNLYuiv5/suK/zi1pwGtESpttyluPo3iOj46nVos=",
   );
 });
 
@@ -175,7 +179,7 @@ test("a replayed MessageSid is answered 200 but never stored twice", async () =>
 test("any change to the signed request, the signature, the key or the algorithm gets 403 and stores nothing", async () => {
   const params = textParams();
   const sha1 = createHmac("sha1", TWILIO.webhookKeySecret)
-    .update(Object.keys(params).sort().reduce((acc, k) => acc + k + params[k], ORIGIN + URL_PATH))
+    .update(Object.keys(params).sort((a, b) => (a < b ? -1 : 1)).reduce((acc, k) => acc + k + params[k], ORIGIN + URL_PATH))
     .digest("base64");
   const good = expectedSignature(TWILIO.webhookKeySecret, ORIGIN + URL_PATH, new URLSearchParams(params));
   const flipped = (good[0] === "A" ? "B" : "A") + good.slice(1);

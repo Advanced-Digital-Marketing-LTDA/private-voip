@@ -23,17 +23,27 @@ const PAGE_SIZE = 100;
 export const MAX_PAGES = 100;
 export const MESSAGE_SID = /^(SM|MM)[0-9a-f]{32}$/;
 
+/**
+ * Twilio's libraries sort with JavaScript's default order: by UTF-16 code unit, not by
+ * locale. A locale order would put "a" before "B" and break signatures on such names.
+ */
+function byCodeUnit(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 /** The base64 signature Twilio sends for this URL and these parameters. */
 export function expectedSignature(secret: string, url: string, params: URLSearchParams): string {
   const values = new Map<string, Set<string>>();
   for (const [name, value] of params) {
-    let set = values.get(name);
-    if (set === undefined) values.set(name, (set = new Set()));
+    const set = values.get(name) ?? new Set<string>();
     set.add(value);
+    values.set(name, set);
   }
   let data = url;
-  for (const name of [...values.keys()].sort()) {
-    for (const value of [...(values.get(name) ?? [])].sort()) data += name + value;
+  for (const name of [...values.keys()].sort(byCodeUnit)) {
+    for (const value of [...(values.get(name) ?? [])].sort(byCodeUnit)) data += name + value;
   }
   return createHmac("sha256", secret).update(Buffer.from(data, "utf8")).digest("base64");
 }
@@ -115,24 +125,33 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
  * everything never counts as done.
  */
 export async function* listMessagesTo(config: TwilioConfig, since: Date, fetchFn: Fetch): AsyncGenerator<ListedMessage> {
-  const base = `/2010-04-01/Accounts/${config.accountSid}/Messages.json`;
+  const listPath = `/2010-04-01/Accounts/${config.accountSid}/Messages.json?`;
   const query = new URLSearchParams({ To: config.phoneNumber, "DateSent>": day(since), PageSize: String(PAGE_SIZE) });
-  let path: string | null = `${base}?${query}`;
-  const auth = `Basic ${Buffer.from(`${config.apiKeySid}:${config.apiKeySecret}`).toString("base64")}`;
-  for (let page = 0; path !== null; page++) {
-    if (page === MAX_PAGES) throw new Error(`Twilio listed more than ${MAX_PAGES} pages`);
+  const credentials = Buffer.from(`${config.apiKeySid}:${config.apiKeySecret}`).toString("base64");
+  let path: string | null = listPath + query.toString();
+  let pages = 0;
+  while (path !== null) {
+    if (pages === MAX_PAGES) throw new Error(`Twilio listed more than ${MAX_PAGES} pages`);
+    pages++;
     // The next-page link comes from Twilio's answer; only ever follow it on Twilio's own
     // host and this account's Messages list, so the key is never sent anywhere else.
-    if (!path.startsWith(`${base}?`)) throw new Error("Twilio's next page link points somewhere unexpected");
-    const res = await fetchFn(API + path, { headers: { authorization: auth, accept: "application/json" } });
-    if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the Messages list`);
-    const data = (await res.json()) as { messages?: unknown; next_page_uri?: unknown };
-    if (!Array.isArray(data.messages)) throw new Error("Twilio's Messages list had no messages array");
-    for (const raw of data.messages) {
-      const m = listed(raw);
-      if (m === null) throw new Error("Twilio's Messages list held a message this app can't read");
-      yield m;
-    }
-    path = typeof data.next_page_uri === "string" && data.next_page_uri !== "" ? data.next_page_uri : null;
+    if (!path.startsWith(listPath)) throw new Error("Twilio's next page link points somewhere unexpected");
+    const page = await fetchPage(fetchFn, API + path, `Basic ${credentials}`);
+    yield* page.messages;
+    path = page.next;
   }
+}
+
+async function fetchPage(fetchFn: Fetch, url: string, authorization: string): Promise<{ messages: ListedMessage[]; next: string | null }> {
+  const res = await fetchFn(url, { headers: { authorization, accept: "application/json" } });
+  if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the Messages list`);
+  const data = (await res.json()) as { messages?: unknown; next_page_uri?: unknown };
+  if (!Array.isArray(data.messages)) throw new Error("Twilio's Messages list had no messages array");
+  const messages = data.messages.map((raw) => {
+    const m = listed(raw);
+    if (m === null) throw new Error("Twilio's Messages list held a message this app can't read");
+    return m;
+  });
+  const next = typeof data.next_page_uri === "string" && data.next_page_uri !== "" ? data.next_page_uri : null;
+  return { messages, next };
 }
