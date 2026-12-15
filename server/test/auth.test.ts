@@ -195,6 +195,12 @@ test("an enrollment link adds one passkey, signs in with it, and then stops work
   assert.equal((await new Browser().post("/api/auth/register/options", { token })).status, 403);
 });
 
+test("adding a passkey asks for ES256 first and RS256, the key types phones can sign in with", async () => {
+  const options = await new Browser().post("/api/auth/register/options", { token: await enrollmentToken() });
+  const params = (options.data as { pubKeyCredParams: { alg: number }[] }).pubKeyCredParams;
+  assert.deepEqual(params.map((p) => p.alg), [-7, -257]);
+});
+
 test("two registrations started from one link add only one passkey", async () => {
   const token = await enrollmentToken();
   const a = new Browser();
