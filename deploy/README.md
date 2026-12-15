@@ -116,3 +116,53 @@ Your history will be readable only on devices you approve. Nothing to set in Coo
 3. **Reject** removes a device that's waiting.
 
 The server keeps only public keys and sealed copies of the account key. A device's own key stays in that browser's storage, so clearing the site data makes the browser a new device that needs approving again. Losing every approved device and the recovery key means losing the history.
+
+## Inbound texts (PHONE-5)
+
+Texts to the number reach `POST /twilio/sms`. The app checks Twilio's signature (HMAC-SHA256 with this app's own webhook shared key), seals the text to the account key and stores only the sealed copy, once per message id. Anything else gets 403. At start and every 5 minutes it also lists the texts Twilio received since the last run (less a day of overlap) with a restricted API key, and stores any it missed while it was down.
+
+The app won't start until steps 1 to 4 are done, so do them before merging. Steps 1 and 2 add new Twilio keys and a rule that covers only URLs under `https://APP_HOST/twilio/`; nothing else on the account changes.
+
+1. **Catch-up key.** Twilio Console → API keys & tokens → Create API key → type **Restricted**, name `private-voip catch-up`, with only the permission to read Messages. Keep its SID (`SK…`) and secret.
+2. **Webhook shared key.** On your own computer, with a Standard (or Main) API key in `KEY` and `SECRET`:
+
+   ```sh
+   # The secret appears only in this answer: keep it, with the id (webhooks_sharedkey_…).
+   curl -X POST https://webhooks.twilio.com/v1/Webhooks/SharedKeys -u "$KEY:$SECRET" \
+     -H 'Content-Type: application/json' -d '{"friendlyName":"private-voip"}'
+
+   # A setting that signs with it; keep the setting id from the answer.
+   curl -X POST https://webhooks.twilio.com/v1/Webhooks/Settings -u "$KEY:$SECRET" \
+     -H 'Content-Type: application/json' -d '{"friendlyName":"private-voip",
+       "auth":{"source":"INLINE","value":{"scheme":"NONE"}},
+       "signature":{"type":"SHARED_KEY","sharedKeyId":"SHARED_KEY_ID","algorithm":"HMAC_SHA256"}}'
+
+   # Use that setting only for this app's Twilio URLs.
+   curl -i -X POST https://webhooks.twilio.com/v1/Webhooks/Rules -u "$KEY:$SECRET" \
+     -H 'Content-Type: application/json' -d '{"matchType":"PREFIX_MATCH",
+       "prefix":"https://APP_HOST/twilio/","settings":[{"settingId":"SETTING_ID","percentage":100}]}'
+
+   # Repeat until "status" is COMPLETED (usually under 90 seconds), with Operation-Id from the answer above.
+   curl https://webhooks.twilio.com/v1/Webhooks/Operations/OPERATION_ID -u "$KEY:$SECRET"
+   ```
+
+3. **Secret files** on the server, on the encrypted volume (it must be open). Each `cat` waits for you to paste the secret and press Enter, then Ctrl-D:
+
+   ```sh
+   sudo install -d -o 1000 -g 1000 -m 500 /srv/private-voip/secrets
+   sudo sh -c 'umask 077; cat > /srv/private-voip/secrets/twilio-api-key-secret'      # catch-up key secret
+   sudo sh -c 'umask 077; cat > /srv/private-voip/secrets/twilio-webhook-key-secret'  # shared key secret
+   sudo chown 1000:1000 /srv/private-voip/secrets/twilio-*
+   sudo chmod 400 /srv/private-voip/secrets/twilio-*
+   ```
+
+4. **Coolify** environment variables:
+
+   | Variable | Value |
+   | --- | --- |
+   | `TWILIO_ACCOUNT_SID` | the account SID (`AC…`) |
+   | `TWILIO_PHONE_NUMBER` | the number, such as `+14632989623` |
+   | `TWILIO_API_KEY_SID` | the catch-up key's SID (`SK…`) |
+   | `TWILIO_WEBHOOK_KEY_ID` | the shared key id (`webhooks_sharedkey_…`) |
+
+5. After the deploy: Twilio Console → the number → Messaging → **A message comes in** → Webhook, `https://APP_HOST/twilio/sms`, HTTP POST. Text the number; `select twilio_sid, received_via from app.messages` should show one row. To check the catch-up, stop the `app` container, text the number, start it again: the text appears with `received_via` = `catch-up` and the log shows `catch_up_done`.

@@ -87,4 +87,32 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       alter table app.sessions add column device_id text references app.devices (id) on delete set null;
     `,
   },
+  {
+    id: 3,
+    name: "inbound texts",
+    sql: `
+      -- One row per text. Everything readable about a text (numbers, body) is inside
+      -- sealed, which only a device holding the account private key can open.
+      create table app.messages (
+        -- Twilio's MessageSid. The primary key, so a replayed webhook or a text seen again
+        -- by the catch-up never makes a second row.
+        twilio_sid   text primary key check (twilio_sid ~ '^(SM|MM)[0-9a-f]{32}$'),
+        direction    text not null check (direction in ('inbound', 'outbound')),
+        -- Sealed to the account public key, purpose "message", associated data "<sid>|<direction>".
+        sealed       bytea not null,
+        arrived_at   timestamptz not null,
+        received_via text not null check (received_via in ('webhook', 'catch-up')),
+        created_at   timestamptz not null default now()
+      );
+      create index messages_arrived_at on app.messages (arrived_at);
+
+      -- How far the catch-up has looked on Twilio. It starts now, so texts from before this
+      -- app existed aren't copied in.
+      create table app.inbound_sync (
+        id              int primary key default 1 check (id = 1),
+        synced_through  timestamptz not null
+      );
+      insert into app.inbound_sync (synced_through) values (now());
+    `,
+  },
 ];

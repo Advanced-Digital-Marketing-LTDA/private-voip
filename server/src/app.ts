@@ -13,8 +13,11 @@ import {
   type Session,
 } from "./auth.js";
 import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, setUpAccount } from "./devices.js";
+import type { TwilioConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
+import { storeInbound } from "./texts.js";
+import { MESSAGE_SID, signatureProblem } from "./twilio.js";
 
 export const SESSION_COOKIE = "__Host-session";
 export const FLOW_COOKIE = "__Host-auth-flow";
@@ -23,9 +26,10 @@ const BODY_LIMIT = 64 * 1024;
 /**
  * public: anyone may call it (health check and the sign-in ceremony itself).
  * session: needs a passkey session; without one the answer is 401.
- * Twilio webhooks will get their own kind, checked by Twilio signature (slice 5).
+ * twilio: Twilio's webhooks; no session, but the request must carry this app's Twilio
+ *   signature, checked before anything else happens (403 otherwise).
  */
-export type Access = "public" | "session";
+export type Access = "public" | "session" | "twilio";
 
 interface Context {
   readonly req: IncomingMessage;
@@ -83,10 +87,7 @@ function json(res: ServerResponse, status: number, value: unknown, extra: Record
 
 const html = (res: ServerResponse, body: string): void => send(res, 200, "text/html; charset=utf-8", body);
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
-    throw new HttpError(415, "content-type must be application/json");
-  }
+async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
@@ -94,9 +95,17 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     if (size > BODY_LIMIT) throw new HttpError(413, "request body too large");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+    throw new HttpError(415, "content-type must be application/json");
+  }
+  const text = await readBody(req);
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    value = JSON.parse(text);
   } catch {
     throw new HttpError(400, "body is not valid JSON");
   }
@@ -119,7 +128,17 @@ export interface App {
   handle(req: IncomingMessage, res: ServerResponse): void;
 }
 
-export function createApp(db: pg.Pool, rp: RelyingParty): App {
+/** Twilio's webhooks post form fields. */
+async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
+  if (!/^application\/x-www-form-urlencoded\b/i.test(req.headers["content-type"] ?? "")) {
+    throw new HttpError(415, "content-type must be application/x-www-form-urlencoded");
+  }
+  return new URLSearchParams(await readBody(req));
+}
+
+const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
+
+export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig): App {
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
       "set-cookie": [cookie(SESSION_COOKIE, sessionToken, SESSION_TTL_MS), cookie(FLOW_COOKIE, "", 0)],
@@ -236,6 +255,48 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
       }),
     ),
     { method: "GET", path: "/", access: "session", handle: async ({ res, session }) => html(res, homePage(session?.label ?? "")) },
+    {
+      // Twilio's "A message comes in" webhook for this app's number.
+      method: "POST",
+      path: "/twilio/sms",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await readForm(req);
+        // Twilio signs the URL as configured on the number; the app's origin plus the path
+        // and query it was called with is that URL.
+        const problem = signatureProblem(twilio, rp.appOrigin + (req.url ?? ""), params, req.headers);
+        if (problem !== null) {
+          console.error(JSON.stringify({ event: "twilio_signature_rejected", reason: problem }));
+          throw new HttpError(403, "not signed by Twilio");
+        }
+        const sid = params.get("MessageSid") ?? "";
+        if (params.get("AccountSid") !== twilio.accountSid || params.get("To") !== twilio.phoneNumber) {
+          console.error(JSON.stringify({ event: "twilio_text_refused", reason: "not for this account and number" }));
+          throw new HttpError(403, "not for this number");
+        }
+        if (!MESSAGE_SID.test(sid)) throw new HttpError(400, "MessageSid is missing or malformed");
+        const numMedia = Number(params.get("NumMedia") ?? "0");
+        const result = await storeInbound(
+          db,
+          {
+            sid,
+            from: params.get("From") ?? "",
+            to: twilio.phoneNumber,
+            body: params.get("Body") ?? "",
+            numMedia: Number.isInteger(numMedia) && numMedia >= 0 ? numMedia : 0,
+          },
+          null,
+          "webhook",
+        );
+        if (result === "no-account-key") {
+          // Nothing can be sealed before encryption is set up; the catch-up stores it later.
+          console.error(JSON.stringify({ event: "twilio_text_not_stored", sid, reason: "no account key yet" }));
+          throw new HttpError(503, "encryption isn't set up yet");
+        }
+        console.log(JSON.stringify({ event: "twilio_text_received", sid, duplicate: result === "duplicate" }));
+        send(res, 200, "text/xml", EMPTY_TWIML);
+      },
+    },
   ];
 
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -243,9 +304,9 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
     const route = routes.find((r) => r.method === req.method && r.path === path);
     const cookies = parseCookies(req.headers.cookie);
     let session: Session | null = null;
-    // Anything not explicitly public, unknown paths included, needs a session first,
-    // so a route added later is protected unless it says otherwise.
-    if (route?.access !== "public") {
+    // Anything not explicitly public or Twilio's, unknown paths included, needs a session
+    // first, so a route added later is protected unless it says otherwise.
+    if (route?.access !== "public" && route?.access !== "twilio") {
       session = await findSession(db, cookies.get(SESSION_COOKIE));
       if (session === null) {
         unauthorized(req, res);
@@ -256,8 +317,9 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
       json(res, 404, { error: "not found" });
       return;
     }
-    // Cross-site request forgery: a POST must come from the app's own pages.
-    if (req.method !== "GET" && req.headers.origin !== rp.appOrigin) {
+    // Cross-site request forgery: a POST must come from the app's own pages. Twilio's
+    // webhooks carry no Origin; their signature is checked in the route instead.
+    if (route.access !== "twilio" && req.method !== "GET" && req.headers.origin !== rp.appOrigin) {
       json(res, 403, { error: "request from another site" });
       return;
     }

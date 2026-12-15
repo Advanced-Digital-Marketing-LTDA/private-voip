@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import pg from "pg";
 import { createApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadTwilioConfig } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
+import { startCatchUp } from "./texts.js";
 
 const config = loadConfig(process.env);
+const twilio = loadTwilioConfig(process.env, (path) => readFileSync(path, "utf8"));
 
 const problems = await findUnsafeDatabaseUser(config.databaseUrl);
 if (problems.length > 0) {
@@ -22,15 +25,19 @@ pool.on("error", (err) => {
   console.error(JSON.stringify({ event: "db_pool_error", message: String(err) }));
 });
 
-const app = createApp(pool, config);
+const app = createApp(pool, config, twilio);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {
   console.log(JSON.stringify({ event: "listening", port: config.port }));
 });
 
+// Texts that arrived while the app was down: fetched now, and every few minutes after.
+const catchUp = startCatchUp(pool, twilio, fetch);
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
+    catchUp.stop();
     server.close();
     void pool.end();
   });

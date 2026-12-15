@@ -80,6 +80,17 @@ services:
       DATABASE_URL: postgres://voip_app:${VOIP_APP_PASSWORD}@postgres:5432/voip
       # Passkeys are bound to this origin, e.g. https://phone.example.com.
       APP_ORIGIN: ${APP_ORIGIN}
+      # Twilio: texts to TWILIO_PHONE_NUMBER come in by webhook, signed with the shared key,
+      # and a catch-up lists any that arrived while the app was down, with the restricted
+      # API key. The two secrets are files on the encrypted volume, never variables.
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER}
+      TWILIO_API_KEY_SID: ${TWILIO_API_KEY_SID}
+      TWILIO_API_KEY_SECRET_FILE: /run/secrets/voip/twilio-api-key-secret
+      TWILIO_WEBHOOK_KEY_ID: ${TWILIO_WEBHOOK_KEY_ID}
+      TWILIO_WEBHOOK_KEY_SECRET_FILE: /run/secrets/voip/twilio-webhook-key-secret
+    volumes:
+      - /srv/private-voip/secrets:/run/secrets/voip:ro
     networks:
       - db
       - default
