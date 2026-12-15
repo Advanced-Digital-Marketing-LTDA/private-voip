@@ -179,7 +179,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty): App {
       path: "/api/auth/login/options",
       access: "public",
       async handle({ res }) {
-        const started = await startLogin(rp);
+        const started = await startLogin(db, rp);
         json(res, 200, started.options, { "set-cookie": cookie(FLOW_COOKIE, started.flowToken, FLOW_TTL_MS) });
       },
     },

@@ -230,10 +230,19 @@ export async function finishRegistration(
   }
 }
 
-export async function startLogin(rp: RelyingParty): Promise<{ flowToken: string; options: PublicKeyCredentialRequestOptionsJSON }> {
-  // No allowCredentials: the browser offers the passkeys it holds for this site, and the
-  // server says nothing about which passkeys exist.
-  const options = await generateAuthenticationOptions({ rpID: rp.rpID, userVerification: "required", timeout: FLOW_TTL_MS });
+export async function startLogin(
+  db: pg.Pool,
+  rp: RelyingParty,
+): Promise<{ flowToken: string; options: PublicKeyCredentialRequestOptionsJSON }> {
+  // Names the saved passkeys: Proton Pass on Android (GrapheneOS, Vanadium) didn't answer
+  // a sign-in that left the list empty. The ids are random handles that can't sign in.
+  const saved = await db.query<{ id: string; transports: string[] }>("select id, transports from passkeys");
+  const options = await generateAuthenticationOptions({
+    rpID: rp.rpID,
+    userVerification: "required",
+    timeout: FLOW_TTL_MS,
+    allowCredentials: saved.rows.map((r) => ({ id: r.id, transports: r.transports })),
+  });
   return { flowToken: signLoginFlow(options.challenge), options };
 }
 

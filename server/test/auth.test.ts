@@ -233,6 +233,17 @@ test("a registered passkey signs in, and the signature counter is saved", async 
   assert.ok(row.rows[0].last_used_at !== null);
 });
 
+test("sign-in names every saved passkey, so a passkey app that needs the list can answer", async () => {
+  await signedIn();
+  await new Browser().enroll(new SoftPasskey(), await enrollmentToken());
+  const saved = await admin.query("select id from app.passkeys order by id");
+  const options = (await new Browser().post("/api/auth/login/options")).data as { allowCredentials?: { id: string }[] };
+  assert.deepEqual(
+    (options.allowCredentials ?? []).map((c) => c.id).sort(),
+    saved.rows.map((r) => r.id),
+  );
+});
+
 test("sign-in is refused for an unknown passkey, another site, missing user verification, or a reused answer", async () => {
   const { passkey } = await signedIn();
   const browser = new Browser();
