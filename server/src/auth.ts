@@ -162,6 +162,9 @@ export async function startRegistration(
     attestationType: "none",
     excludeCredentials: existing.rows.map((r) => ({ id: r.id, transports: r.transports })),
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    // ES256 and RS256 only. The library's default list starts with ML-DSA-44 on Node 22,
+    // and Proton Pass on Android saved ML-DSA-44 passkeys that it then couldn't sign in with.
+    supportedAlgorithmIDs: [-7, -257],
     timeout: FLOW_TTL_MS,
   });
   const flowToken = await startRegistrationFlow(db, options.challenge, enrollmentHash);
