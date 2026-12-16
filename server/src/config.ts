@@ -69,3 +69,49 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 export function loadMigrationUrl(env: NodeJS.ProcessEnv): string {
   return postgresUrl(env, "MIGRATION_DATABASE_URL");
 }
+
+/** What the app needs from Twilio. The two secrets are read from files, never from the environment. */
+export interface TwilioConfig {
+  readonly accountSid: string;
+  /** The one number this app serves, in E.164 form such as +14632989623. */
+  readonly phoneNumber: string;
+  /** A restricted API key that may read Messages; used by the catch-up. */
+  readonly apiKeySid: string;
+  readonly apiKeySecret: string;
+  /** The webhook shared key Twilio signs this app's webhooks with (HMAC_SHA256). */
+  readonly webhookKeyId: string;
+  readonly webhookKeySecret: string;
+}
+
+function matching(env: NodeJS.ProcessEnv, name: string, pattern: RegExp, shape: string): string {
+  const value = required(env, name);
+  if (!pattern.test(value)) throw new ConfigError(`${name} must be ${shape}`);
+  return value;
+}
+
+/** Reads a one-line secret from the file named in `name`, such as a file on the encrypted volume. */
+function secretFile(env: NodeJS.ProcessEnv, name: string, read: (path: string) => string): string {
+  const path = required(env, name);
+  let text: string;
+  try {
+    text = read(path);
+  } catch {
+    throw new ConfigError(`${name}: can't read ${path}`);
+  }
+  const secret = text.replace(/\r?\n$/, "");
+  if (secret === "" || /\s/.test(secret)) {
+    throw new ConfigError(`${name}: ${path} must hold the secret on one line, with no spaces`);
+  }
+  return secret;
+}
+
+export function loadTwilioConfig(env: NodeJS.ProcessEnv, read: (path: string) => string): TwilioConfig {
+  return {
+    accountSid: matching(env, "TWILIO_ACCOUNT_SID", /^AC[0-9a-f]{32}$/, "an Account SID (AC and 32 hex characters)"),
+    phoneNumber: matching(env, "TWILIO_PHONE_NUMBER", /^\+[1-9]\d{6,14}$/, "a number in E.164 form, such as +14632989623"),
+    apiKeySid: matching(env, "TWILIO_API_KEY_SID", /^SK[0-9a-f]{32}$/, "an API key SID (SK and 32 hex characters)"),
+    apiKeySecret: secretFile(env, "TWILIO_API_KEY_SECRET_FILE", read),
+    webhookKeyId: matching(env, "TWILIO_WEBHOOK_KEY_ID", /^webhooks_sharedkey_[A-Za-z0-9]+$/, "a shared key id (webhooks_sharedkey_...)"),
+    webhookKeySecret: secretFile(env, "TWILIO_WEBHOOK_KEY_SECRET_FILE", read),
+  };
+}

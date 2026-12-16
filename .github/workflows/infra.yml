@@ -76,8 +76,23 @@ jobs:
 
       - name: The app container refuses to start as a superuser, migrates as voip_owner and starts as voip_app
         run: |
+          # Made-up Twilio settings; the secrets are files, as on the server.
+          mkdir ci-secrets
+          openssl rand -hex 16 > ci-secrets/twilio-api-key-secret
+          openssl rand -hex 16 > ci-secrets/twilio-webhook-key-secret
+          chmod 644 ci-secrets/*
+          cat > twilio.env <<'ENV'
+          TWILIO_ACCOUNT_SID=AC11111111111111111111111111111111
+          TWILIO_PHONE_NUMBER=+15005550006
+          TWILIO_API_KEY_SID=SK22222222222222222222222222222222
+          TWILIO_API_KEY_SECRET_FILE=/run/secrets/voip/twilio-api-key-secret
+          TWILIO_WEBHOOK_KEY_ID=webhooks_sharedkey_CI
+          TWILIO_WEBHOOK_KEY_SECRET_FILE=/run/secrets/voip/twilio-webhook-key-secret
+          ENV
+          twilio="--env-file twilio.env -v $PWD/ci-secrets:/run/secrets/voip:ro"
+
           set +e
-          docker run --rm --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 \
+          docker run --rm --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 $twilio \
             -e DATABASE_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" voip-app > refused.log 2>&1
           code=$?
           set -e
@@ -88,11 +103,13 @@ jobs:
             -e MIGRATION_DATABASE_URL="postgres://voip_owner:$OWNER_PW_IN_URL@127.0.0.1:55432/voip" \
             voip-app node dist/src/bin/migrate.js
 
-          docker run -d --name app --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 \
+          docker run -d --name app --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 $twilio \
             -e DATABASE_URL="postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" voip-app
           timeout 30 sh -c 'until curl -fsS http://127.0.0.1:3000/healthz; do sleep 1; done'
           # The built image keeps every other route behind a passkey session.
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/session)" = 401 ]
+          # Twilio's text webhook refuses a request without this app's signature.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'MessageSid=x' http://127.0.0.1:3000/twilio/sms)" = 403 ]
           docker logs app
 
       - name: The checks image fails to build when docker-compose.yml publishes Postgres

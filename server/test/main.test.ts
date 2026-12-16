@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import pg from "pg";
+import { TWILIO } from "./helpers/twilio.js";
 
 // Runs against the same Postgres server as dbSafety.test.ts (see .github/workflows/infra.yml).
 function env(name: string): string {
@@ -28,9 +32,24 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
+const secrets = mkdtempSync(join(tmpdir(), "voip-secrets-"));
+writeFileSync(join(secrets, "api"), `${TWILIO.apiKeySecret}\n`);
+writeFileSync(join(secrets, "webhook"), `${TWILIO.webhookKeySecret}\n`);
+
 async function startApp(port: number): Promise<ChildProcess> {
   const child = spawn(process.execPath, [mainPath], {
-    env: { ...process.env, PORT: String(port), DATABASE_URL: appUrl, APP_ORIGIN: "https://phone.example.com" },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: appUrl,
+      APP_ORIGIN: "https://phone.example.com",
+      TWILIO_ACCOUNT_SID: TWILIO.accountSid,
+      TWILIO_PHONE_NUMBER: TWILIO.phoneNumber,
+      TWILIO_API_KEY_SID: TWILIO.apiKeySid,
+      TWILIO_API_KEY_SECRET_FILE: join(secrets, "api"),
+      TWILIO_WEBHOOK_KEY_ID: TWILIO.webhookKeyId,
+      TWILIO_WEBHOOK_KEY_SECRET_FILE: join(secrets, "webhook"),
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   let out = "";
@@ -47,6 +66,7 @@ async function startApp(port: number): Promise<ChildProcess> {
 let app: ChildProcess | undefined;
 after(() => {
   app?.kill("SIGKILL");
+  rmSync(secrets, { recursive: true, force: true });
 });
 
 test("the app keeps running and recovers when the database drops an idle connection", async () => {

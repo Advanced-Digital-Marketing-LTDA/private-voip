@@ -12,6 +12,7 @@ import { KEYS_SCRIPT } from "../src/keysClient.js";
 import { migrate } from "../src/migrate.js";
 import { open, seal, type Purpose } from "../src/sealed.js";
 import { env } from "./helpers/env.js";
+import { TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
 const pool = new pg.Pool({ connectionString: env("TEST_APP_URL"), max: 4 });
@@ -30,7 +31,7 @@ const K = pageKeys();
 
 before(async () => {
   await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, { appOrigin: ORIGIN, rpID: "phone.example.com" });
+  const app = createApp(pool, { appOrigin: ORIGIN, rpID: "phone.example.com" }, TWILIO);
   server = createServer((req, res) => app.handle(req, res));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

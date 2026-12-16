@@ -13,6 +13,7 @@ import { migrate } from "../src/migrate.js";
 import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
+import { TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
 const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
@@ -25,7 +26,7 @@ let base: string;
 
 before(async () => {
   await migrate(env("TEST_OWNER_URL"));
-  app = createApp(pool, RP);
+  app = createApp(pool, RP, TWILIO);
   server = createServer((req, res) => app.handle(req, res));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -129,6 +130,11 @@ test("only the health check and the sign-in pages and steps are public", () => {
   assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
 });
 
+test("only the Twilio text webhook is checked by Twilio signature instead of a session", () => {
+  const twilio = app.routes.filter((r) => r.access === "twilio").map((r) => `${r.method} ${r.path}`);
+  assert.deepEqual(twilio, ["POST /twilio/sms"]);
+});
+
 test("every other route, and any unknown path, answers 401 without a valid passkey session", async () => {
   const { browser: owner } = await signedIn();
   const expired = newToken();
@@ -142,7 +148,7 @@ test("every other route, and any unknown path, answers 401 without a valid passk
 
   const sessionCookies: (string | undefined)[] = [undefined, "garbage", newToken(), expired, owner.cookies.get(SESSION_COOKIE)];
   const targets = [
-    ...app.routes.filter((r) => r.access !== "public").map((r) => [r.method, r.path] as const),
+    ...app.routes.filter((r) => r.access === "session").map((r) => [r.method, r.path] as const),
     ["GET", "/api/messages"],
     ["POST", "/api/messages"],
     ["DELETE", "/api/session"],
