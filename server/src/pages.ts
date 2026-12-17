@@ -76,11 +76,11 @@ export function homePage(label: string): string {
 <p id="messages-status" role="status"></p>
 <button id="messages-refresh" type="button">Refresh</button>
 <ul id="convo-list"></ul>
-<h3 id="thread-title"></h3>
+<h3 id="thread-title" tabindex="-1" hidden></h3>
 <ol id="thread"></ol>
 <form id="send-form">
-<label>To <input id="send-to" type="tel" autocomplete="off" placeholder="+15551234567"></label>
-<label>Message <textarea id="send-body" rows="3"></textarea></label>
+<label>To <input id="send-to" type="tel" autocomplete="off" placeholder="+15551234567" required></label>
+<label>Message <textarea id="send-body" rows="3" required></textarea></label>
 <button id="send-go" type="submit">Send</button>
 </form>
 </section>`,

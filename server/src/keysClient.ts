@@ -374,6 +374,8 @@ export const KEYS_SCRIPT = `"use strict";
   }));
   $("pending-refresh").addEventListener("click", () => act(async () => {}));
 
-  act(async () => {});
+  // Start once every deferred script has run, so messages.js is already listening for
+  // "private-voip:approved" however late it finished downloading.
+  document.addEventListener("DOMContentLoaded", () => act(async () => {}));
 })();
 `;

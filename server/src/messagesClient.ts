@@ -94,7 +94,13 @@ export const MESSAGES_SCRIPT = `"use strict";
     const convo = convos.find((c) => c.number === number);
     const thread = $("thread");
     thread.replaceChildren();
-    $("thread-title").textContent = number;
+    const title = $("thread-title");
+    title.textContent = number;
+    title.hidden = false;
+    for (const b of document.querySelectorAll("#convo-list button")) {
+      if (b.dataset.number === number) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    }
     for (const t of convo?.texts ?? []) {
       const item = document.createElement("li");
       item.className = t.direction;
@@ -102,6 +108,8 @@ export const MESSAGES_SCRIPT = `"use strict";
       when.textContent = (t.direction === "inbound" ? "Received " : "Sent ") + new Date(t.arrivedAt).toLocaleString();
       const text = document.createElement("p");
       text.textContent = t.body;
+      // Set through the DOM, not a style attribute, so a strict CSP still allows it.
+      text.style.overflowWrap = "anywhere";
       item.append(when, text);
       if (t.numMedia > 0) {
         const media = document.createElement("small");
@@ -121,7 +129,11 @@ export const MESSAGES_SCRIPT = `"use strict";
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = c.number + ": " + (last.direction === "outbound" ? "You: " : "") + last.body.slice(0, 60);
-      button.addEventListener("click", () => showThread(c.number));
+      button.dataset.number = c.number;
+      button.addEventListener("click", () => {
+        showThread(c.number);
+        $("thread-title").focus();
+      });
       item.append(button);
       list.append(item);
     }
@@ -161,8 +173,13 @@ export const MESSAGES_SCRIPT = `"use strict";
       const sent = await send(http, $("send-to").value, $("send-body").value);
       $("send-body").value = "";
       open = PrivateVoipMessages.normalizeNumber($("send-to").value);
-      await reload();
+      // The text is sent at this point; a failed reload must not read as a failed send.
       say("Sent (" + sent.sid + ").");
+      try {
+        await reload();
+      } catch (err) {
+        throw new Error("Sent (" + sent.sid + "), but the history couldn't be loaded: " + err.message);
+      }
     });
   });
 })();
