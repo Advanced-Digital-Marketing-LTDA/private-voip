@@ -330,6 +330,8 @@ export const MESSAGES_SCRIPT = `"use strict";
   }
 
   let busy = false;
+  // A push that came in during another action; refreshed once that action ends.
+  let arrivedWhileBusy = false;
   async function act(step) {
     busy = true;
     say("");
@@ -341,6 +343,10 @@ export const MESSAGES_SCRIPT = `"use strict";
     } finally {
       for (const b of document.querySelectorAll("#messages button")) b.disabled = false;
       busy = false;
+    }
+    if (arrivedWhileBusy) {
+      arrivedWhileBusy = false;
+      await act(() => reload(false));
     }
   }
 
@@ -354,9 +360,12 @@ export const MESSAGES_SCRIPT = `"use strict";
 
   $("messages-refresh").addEventListener("click", () => act(reload));
   // push.js says a push came in while this tab is open. The refresh leaves the text being
-  // written alone, and waits out a send or refresh in progress (which reloads anyway).
+  // written alone; during another action it runs once that action ends, since the action's
+  // own reload may have read the history before the new text was stored.
   document.addEventListener("private-voip:arrived", () => {
-    if (key !== null && !busy) act(() => reload(false));
+    if (key === null) return;
+    if (busy) arrivedWhileBusy = true;
+    else act(() => reload(false));
   });
   $("send-form").addEventListener("submit", (event) => {
     event.preventDefault();
