@@ -150,6 +150,7 @@ export const MESSAGES_SCRIPT = `"use strict";
       }
       near.add(id);
       if (e.target.dataset.state === "waiting") loadSlot(e.target);
+      else if (fileUrls.has(id)) touch(id);
     }
   }, { rootMargin: "400px 0px" });
   const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
@@ -170,18 +171,20 @@ export const MESSAGES_SCRIPT = `"use strict";
     }
   }
 
+  /** Marks an open file as just seen, so eviction takes the file unseen for longest. */
+  function touch(id) {
+    const entry = fileUrls.get(id);
+    fileUrls.delete(id);
+    fileUrls.set(id, entry);
+    return entry;
+  }
+
   /** Loads in progress, by id, so showing a conversation twice never opens a file twice. */
   const loading = new Map();
 
   function fileUrl(sid, n) {
     const id = sid + "|" + n;
-    if (fileUrls.has(id)) {
-      // Most recently used goes last, so eviction takes the file seen longest ago.
-      const entry = fileUrls.get(id);
-      fileUrls.delete(id);
-      fileUrls.set(id, entry);
-      return Promise.resolve(entry);
-    }
+    if (fileUrls.has(id)) return Promise.resolve(touch(id));
     if (!loading.has(id)) loading.set(id, openFile(sid, n, id).finally(() => loading.delete(id)));
     return loading.get(id);
   }
@@ -207,7 +210,11 @@ export const MESSAGES_SCRIPT = `"use strict";
       URL.revokeObjectURL(old.url);
       fileUrls.delete(oldId);
       const slot = slots.get(oldId);
-      if (slot !== undefined) waitForSight(slot);
+      if (slot !== undefined) {
+        // Keep its height, so the thread below doesn't jump when it closes.
+        slot.style.minHeight = slot.offsetHeight + "px";
+        waitForSight(slot);
+      }
     }
     return entry;
   }
@@ -215,6 +222,7 @@ export const MESSAGES_SCRIPT = `"use strict";
   /** Shows a place for the file; it loads once it next comes near the screen. */
   function waitForSight(slot) {
     slot.dataset.state = "waiting";
+    slot.setAttribute("aria-busy", "true");
     slot.textContent = "Attachment " + (Number(slot.dataset.n) + 1) + " opens when you scroll to it.";
   }
 
@@ -235,6 +243,8 @@ export const MESSAGES_SCRIPT = `"use strict";
     slot.textContent = "Opening attachment " + (n + 1) + "…";
     fileUrl(sid, n).then((file) => {
       if (file?.stale) return;
+      slot.dataset.state = "done";
+      slot.setAttribute("aria-busy", "false");
       if (file === null) {
         slot.textContent = "Attachment " + (n + 1) + " isn't downloaded from Twilio yet; press Refresh later.";
       } else if (file.inline) {
@@ -251,6 +261,8 @@ export const MESSAGES_SCRIPT = `"use strict";
         slot.replaceChildren(link);
       }
     }, (err) => {
+      slot.dataset.state = "done";
+      slot.setAttribute("aria-busy", "false");
       slot.textContent = "Attachment " + (n + 1) + " couldn't be opened: " + err.message;
     });
   }
