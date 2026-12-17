@@ -92,25 +92,33 @@ export const PUSH_SCRIPT = `"use strict";
       say("This browser can't receive notifications from the app.");
       return;
     }
-    const sub = await (await registration()).pushManager.getSubscription();
-    if (sub !== null) await post("/api/push/subscribe", sub.toJSON());
-    showState(sub !== null);
+    try {
+      const sub = await (await registration()).pushManager.getSubscription();
+      showState(sub !== null);
+      if (sub !== null) await post("/api/push/subscribe", sub.toJSON());
+    } catch (err) {
+      // Turning notifications on again registers and subscribes afresh, so it's the way to retry.
+      showState(false);
+      throw err;
+    }
   }
 
-  const act = (step) => {
+  // moveFocus: after a button press, focus the button now shown, since the pressed one hides.
+  const act = (step, moveFocus) => {
     for (const id of ["push-on", "push-off"]) $(id).disabled = true;
     step().catch((err) => say(err.message)).finally(() => {
       for (const id of ["push-on", "push-off"]) $(id).disabled = false;
+      if (moveFocus) for (const id of ["push-on", "push-off"]) if (!$(id).hidden) $(id).focus();
     });
   };
 
-  document.addEventListener("private-voip:approved", () => act(start), { once: true });
+  document.addEventListener("private-voip:approved", () => act(start, false), { once: true });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.arrived !== undefined) document.dispatchEvent(new CustomEvent("private-voip:arrived"));
     });
   }
-  $("push-on").addEventListener("click", () => act(turnOn));
-  $("push-off").addEventListener("click", () => act(turnOff));
+  $("push-on").addEventListener("click", () => act(turnOn, true));
+  $("push-off").addEventListener("click", () => act(turnOff, true));
 })();
 `;
