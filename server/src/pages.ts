@@ -14,6 +14,8 @@ function page(name: string, title: string, body: string, scripts: readonly strin
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<!-- Added to the Home Screen, it opens as an app; iOS and iPadOS 16.4 to 18 allow notifications only then. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>${escapeHtml(title)}</title>
 ${scripts.map((src) => `<script src="${src}" defer></script>`).join("\n")}
 </head>
