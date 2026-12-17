@@ -16,7 +16,7 @@ const TAG_BYTES = 16;
 const HEADER_BYTES = 1 + PUBLIC_KEY_BYTES + IV_BYTES;
 
 /** What a box is for; part of the key, so a box can't be reused for another purpose. */
-export type Purpose = "account-key" | "message" | "device-proof";
+export type Purpose = "account-key" | "message" | "media" | "device-proof";
 
 const info = (purpose: Purpose): Buffer => Buffer.from(`private-voip/v1/${purpose}`);
 

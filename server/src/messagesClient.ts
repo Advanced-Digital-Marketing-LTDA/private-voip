@@ -5,6 +5,10 @@
 // (window.PrivateVoipKeys), groups them into conversations and sends new texts. Text from
 // a message is only ever set with textContent, never parsed as HTML.
 //
+// A picture message's files are fetched one by one, still sealed, and opened here too.
+// Only plain raster pictures are shown inline; anything else (SVG and HTML included) is
+// offered as a download of opaque bytes, so a file can never run as a page of this app.
+//
 // The steps (window.PrivateVoipMessages) take the API, the keys script and the key as
 // arguments, so the tests run this same script in node:vm against a real server.
 
@@ -14,6 +18,10 @@ export const MESSAGES_SCRIPT = `"use strict";
   const enc = new TextEncoder();
   const E164 = /^\\+[1-9]\\d{6,14}$/;
   const MAX_BODY_CHARS = 1600;
+  const MAX_FILES = 10;
+  const MAX_FILES_BYTES = 5 * 1024 * 1024;
+  const SENDABLE_TYPES = ["image/jpeg", "image/png", "image/gif"];
+  const INLINE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"];
 
   /** Opens one sealed text; throws if it doesn't open or isn't what the server said it was. */
   async function openText(keys, key, state, m) {
@@ -56,13 +64,42 @@ export const MESSAGES_SCRIPT = `"use strict";
     return number;
   }
 
-  async function send(api, to, body) {
+  /** Files are { contentType, data: Uint8Array }: JPEG, PNG or GIF, 10 at most, 5 MB in all. */
+  async function send(api, to, body, files = []) {
     const number = normalizeNumber(to);
-    if (body.trim() === "" || [...body].length > MAX_BODY_CHARS) throw new Error("The message must have 1 to " + MAX_BODY_CHARS + " characters.");
-    return api.post("/api/messages/send", { to: number, body });
+    if ([...body].length > MAX_BODY_CHARS || (files.length === 0 && body.trim() === "")) {
+      throw new Error("The message must have 1 to " + MAX_BODY_CHARS + " characters, or a picture.");
+    }
+    if (files.length > MAX_FILES) throw new Error("Attach at most " + MAX_FILES + " pictures.");
+    if (files.some((f) => !SENDABLE_TYPES.includes(f.contentType))) throw new Error("Only JPEG, PNG and GIF pictures can be sent.");
+    if (files.reduce((n, f) => n + f.data.length, 0) > MAX_FILES_BYTES) throw new Error("Pictures may be 5 MB in all.");
+    const request = { to: number, body };
+    if (files.length > 0) request.media = files.map((f) => ({ contentType: f.contentType, data: PrivateVoipKeys.b64url(f.data) }));
+    return api.post("/api/messages/send", request);
   }
 
-  globalThis.PrivateVoipMessages = Object.freeze({ loadHistory, conversations, normalizeNumber, send });
+  /**
+   * File n of a text, opened: { contentType, data }. Null while the server hasn't stored
+   * it yet (an inbound file still being fetched from Twilio).
+   */
+  async function loadMedia(api, keys, key, state, sid, n) {
+    let page;
+    try {
+      page = await api.get("/api/media?sid=" + encodeURIComponent(sid) + "&n=" + n);
+    } catch (err) {
+      if (err.status === 404) return null;
+      throw err;
+    }
+    const plain = await keys.openMedia(key, state, keys.unb64url(page.sealed), enc.encode(sid + "|" + n));
+    const typeLength = plain[0];
+    const contentType = dec.decode(plain.subarray(1, 1 + typeLength));
+    return { contentType, data: plain.subarray(1 + typeLength) };
+  }
+
+  /** Whether a file's content type may be shown as a picture; anything else is a download. */
+  const showsInline = (contentType) => INLINE_TYPES.includes(contentType);
+
+  globalThis.PrivateVoipMessages = Object.freeze({ loadHistory, conversations, normalizeNumber, send, loadMedia, showsInline });
 
   if (typeof document === "undefined" || document.body.dataset.page !== "home") return;
 
@@ -78,7 +115,7 @@ export const MESSAGES_SCRIPT = `"use strict";
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
+    if (!res.ok) throw Object.assign(new Error(data.error ?? "Request failed (" + res.status + ")"), { status: res.status });
     return data;
   }
   const http = { get: (path) => call("GET", path), post: (path, body) => call("POST", path, body) };
@@ -87,6 +124,45 @@ export const MESSAGES_SCRIPT = `"use strict";
   let state = null;
   let open = null;
   let convos = [];
+  /** Opened files as object URLs, by "<sid>|<n>", so a reload doesn't fetch them again. */
+  const fileUrls = new Map();
+
+  async function fileUrl(sid, n) {
+    const id = sid + "|" + n;
+    if (fileUrls.has(id)) return fileUrls.get(id);
+    const file = await loadMedia(http, PrivateVoipKeys, key, state, sid, n);
+    if (file === null) return null;
+    // Anything not shown inline becomes opaque bytes, so the browser never renders it.
+    const type = showsInline(file.contentType) ? file.contentType : "application/octet-stream";
+    const entry = { url: URL.createObjectURL(new Blob([file.data], { type })), inline: type !== "application/octet-stream" };
+    fileUrls.set(id, entry);
+    return entry;
+  }
+
+  function showFile(item, sid, n) {
+    const slot = document.createElement("p");
+    slot.textContent = "Opening attachment " + (n + 1) + "…";
+    item.append(slot);
+    fileUrl(sid, n).then((file) => {
+      if (file === null) {
+        slot.textContent = "Attachment " + (n + 1) + " isn't downloaded from Twilio yet; press Refresh later.";
+      } else if (file.inline) {
+        const img = document.createElement("img");
+        img.src = file.url;
+        img.alt = "Picture " + (n + 1);
+        img.style.maxWidth = "100%";
+        slot.replaceChildren(img);
+      } else {
+        const link = document.createElement("a");
+        link.href = file.url;
+        link.download = "attachment-" + (n + 1);
+        link.textContent = "Download attachment " + (n + 1);
+        slot.replaceChildren(link);
+      }
+    }, (err) => {
+      slot.textContent = "Attachment " + (n + 1) + " couldn't be opened: " + err.message;
+    });
+  }
 
   function showThread(number) {
     open = number;
@@ -111,11 +187,7 @@ export const MESSAGES_SCRIPT = `"use strict";
       // Set through the DOM, not a style attribute, so a strict CSP still allows it.
       text.style.overflowWrap = "anywhere";
       item.append(when, text);
-      if (t.numMedia > 0) {
-        const media = document.createElement("small");
-        media.textContent = t.numMedia + " attachment(s) not shown yet";
-        item.append(media);
-      }
+      for (let n = 0; n < t.numMedia; n++) showFile(item, t.sid, n);
       thread.append(item);
     }
   }
@@ -128,7 +200,8 @@ export const MESSAGES_SCRIPT = `"use strict";
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = c.number + ": " + (last.direction === "outbound" ? "You: " : "") + last.body.slice(0, 60);
+      const preview = last.body === "" && last.numMedia > 0 ? "Picture" : last.body.slice(0, 60);
+      button.textContent = c.number + ": " + (last.direction === "outbound" ? "You: " : "") + preview;
       button.dataset.number = c.number;
       button.addEventListener("click", () => {
         showThread(c.number);
@@ -170,8 +243,12 @@ export const MESSAGES_SCRIPT = `"use strict";
   $("send-form").addEventListener("submit", (event) => {
     event.preventDefault();
     act(async () => {
-      const sent = await send(http, $("send-to").value, $("send-body").value);
+      const files = await Promise.all(
+        [...$("send-files").files].map(async (f) => ({ contentType: f.type, data: new Uint8Array(await f.arrayBuffer()) })),
+      );
+      const sent = await send(http, $("send-to").value, $("send-body").value, files);
       $("send-body").value = "";
+      $("send-files").value = "";
       open = PrivateVoipMessages.normalizeNumber($("send-to").value);
       // The text is sent at this point; a failed reload must not read as a failed send.
       say("Sent (" + sent.sid + ").");

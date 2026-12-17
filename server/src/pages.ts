@@ -80,7 +80,8 @@ export function homePage(label: string): string {
 <ol id="thread"></ol>
 <form id="send-form">
 <label>To <input id="send-to" type="tel" autocomplete="off" placeholder="+15551234567" required></label>
-<label>Message <textarea id="send-body" rows="3" required></textarea></label>
+<label>Message <textarea id="send-body" rows="3"></textarea></label>
+<label>Pictures (JPEG, PNG or GIF, 5 MB in all) <input id="send-files" type="file" accept="image/jpeg,image/png,image/gif" multiple></label>
 <button id="send-go" type="submit">Send</button>
 </form>
 </section>`,

@@ -6,18 +6,20 @@ import { after, before, beforeEach, test } from "node:test";
 import pg from "pg";
 import { KEYS_SCRIPT } from "../src/keysClient.js";
 import { MESSAGES_SCRIPT } from "../src/messagesClient.js";
-import { PAGE_LIMIT, storeInbound } from "../src/texts.js";
+import { LINK_TTL_MS, mediaHost } from "../src/mediaHost.js";
+import { MAX_FILES_BYTES, PAGE_LIMIT, storeInbound, syncMedia } from "../src/texts.js";
 import type { Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
-import { serveApp } from "./helpers/server.js";
+import { ORIGIN, serveApp } from "./helpers/server.js";
 import { HttpFailure, memoryStore, rejectsWith, signedInApi } from "./helpers/session.js";
-import { TWILIO } from "./helpers/twilio.js";
+import { NO_TWILIO, TWILIO, twilioMedia } from "./helpers/twilio.js";
 
 const SEND_URL = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO.accountSid}/Messages.json`;
 const pool = new pg.Pool({ connectionString: env("TEST_APP_URL"), max: 4 });
 const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
 let server: Server;
 let base: string;
+let host: ReturnType<typeof mediaHost>;
 
 /** The two page scripts, run in one fresh context like a browser tab. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,14 +42,17 @@ interface TwilioCall {
 }
 let twilioCalls: TwilioCall[] = [];
 let twilioAnswer: () => Response;
+/** Twilio's media and status endpoints, for the media sync; sending goes to twilioAnswer. */
+let twilioRest: Fetch = NO_TWILIO;
 const fakeTwilio: Fetch = async (url, init) => {
+  if (url !== SEND_URL) return twilioRest(url, init);
   twilioCalls.push({ url, method: init.method, headers: init.headers, form: new URLSearchParams(init.body ?? "") });
   return twilioAnswer();
 };
 const accepted = (n: number) => () => new Response(JSON.stringify({ sid: sid(n), status: "queued" }), { status: 201 });
 
 before(async () => {
-  ({ server, base } = await serveApp(pool, fakeTwilio));
+  ({ server, base, host } = await serveApp(pool, fakeTwilio));
 });
 
 after(async () => {
@@ -60,6 +65,7 @@ beforeEach(async () => {
   await admin.query("truncate app.passkeys, app.sessions, app.account_key, app.devices, app.messages cascade");
   twilioCalls = [];
   twilioAnswer = accepted(0xabc);
+  twilioRest = NO_TWILIO;
 });
 
 
@@ -229,4 +235,155 @@ test("the database refuses an outbound text that wasn't sent, and a sent one tha
   await assert.rejects(
     admin.query("insert into app.messages (twilio_sid, direction, sealed, arrived_at, received_via) values ($1, 'inbound', $2, now(), 'sent')", [sid(2), box]),
   );
+});
+
+// ---- picture messages ----
+
+/** Made-up picture bytes; only their content type and size matter to the app. */
+const picture = (contentType: string, size: number, fill: number) => ({ contentType, data: new Uint8Array(size).fill(fill) });
+const mediaSid = (n: number) => `ME${n.toString(16).padStart(32, "0")}`;
+/** The link Twilio was given, reached on the test server. */
+const local = (link: string) => {
+  assert.ok(link.startsWith(`${ORIGIN}/twilio/media?t=`), link);
+  return base + link.slice(ORIGIN.length);
+};
+
+test("pictures sent from one device go out through short-lived links, are stored only sealed, and open on the other device", async () => {
+  const { a, b } = await twoApprovedDevices();
+  twilioAnswer = accepted(0x77);
+  const files = [picture("image/png", 2000, 7), picture("image/gif", 300, 9)];
+  const sent = await M.send(a.api, "+15551234567", "", files);
+  assert.equal(sent.sid, sid(0x77));
+
+  // One MediaUrl per file, no Body: a picture can go without words.
+  const form = twilioCalls[0]!.form;
+  assert.equal(form.has("Body"), false);
+  const links = form.getAll("MediaUrl");
+  assert.equal(links.length, 2);
+  for (const [i, link] of links.entries()) {
+    const got = await fetch(local(link));
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get("content-type"), files[i]!.contentType);
+    assert.deepEqual(new Uint8Array(await got.arrayBuffer()), files[i]!.data);
+    const head = await fetch(local(link), { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), String(files[i]!.data.length));
+    assert.equal(head.headers.get("content-type"), files[i]!.contentType);
+  }
+
+  // Stored sealed: the rows hold no picture bytes, and only the account key opens them.
+  const rows = (await admin.query("select n, twilio_media_sid, sealed from app.media where message_sid = $1 order by n", [sid(0x77)])).rows;
+  assert.deepEqual(rows.map((r: { n: number; twilio_media_sid: string | null }) => [r.n, r.twilio_media_sid]), [[0, null], [1, null]]);
+  for (const r of rows) assert.equal(r.sealed.includes(Buffer.alloc(300, 9)), false);
+
+  for (const client of [a, b]) {
+    const [text] = await history(client);
+    assert.equal(text.numMedia, 2);
+    assert.equal(text.body, "");
+    for (const [n, file] of files.entries()) {
+      const opened = await M.loadMedia(client.api, K, client.key, client.state, sid(0x77), n);
+      assert.equal(opened.contentType, file.contentType);
+      assert.deepEqual(new Uint8Array(opened.data), file.data);
+    }
+  }
+
+  // While Twilio is still sending, its copy and the links stay.
+  const twilioFiles = { [sid(0x77)]: [{ sid: mediaSid(1), contentType: "image/png", data: Buffer.from(files[0]!.data) }, { sid: mediaSid(2), contentType: "image/gif", data: Buffer.from(files[1]!.data) }] };
+  const status: Record<string, string> = { [sid(0x77)]: "sending" };
+  const sending = twilioMedia({ files: twilioFiles, status });
+  twilioRest = sending.fetch;
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, sending.fetch), { cleared: 0, waiting: 1, failed: 0 });
+  assert.deepEqual(sending.calls.map((c) => c.method), ["GET"]);
+  assert.equal((await fetch(local(links[0]!))).status, 200);
+
+  // Once Twilio is done with the text, its copy is deleted and the links stop working.
+  status[sid(0x77)] = "delivered";
+  const done = twilioMedia({ files: twilioFiles, status });
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, done.fetch), { cleared: 1, waiting: 0, failed: 0 });
+  assert.deepEqual(done.calls.filter((c) => c.method === "DELETE").length, 2);
+  assert.deepEqual(twilioFiles[sid(0x77)], []);
+  for (const link of links) assert.equal((await fetch(local(link))).status, 404);
+  // The sealed copies stay for every device.
+  assert.equal((await M.loadMedia(b.api, K, b.key, b.state, sid(0x77), 1)).contentType, "image/gif");
+});
+
+test("a text without pictures sent from a device is never checked on Twilio for media", async () => {
+  const { a } = await twoApprovedDevices();
+  await M.send(a.api, "+15551234567", "just words");
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, NO_TWILIO), { cleared: 0, waiting: 0, failed: 0 });
+});
+
+test("pictures Twilio refuses to send are stored nowhere and their links stop at once", async () => {
+  const { a } = await twoApprovedDevices();
+  twilioAnswer = () => new Response(JSON.stringify({ code: 21620, message: "Invalid media URL(s)" }), { status: 400 });
+  await rejectsWith(M.send(a.api, "+15551234567", "look", [picture("image/jpeg", 100, 1)]), 502);
+  const [link] = twilioCalls[0]!.form.getAll("MediaUrl");
+  assert.equal((await fetch(local(link!))).status, 404);
+  assert.equal((await admin.query("select 1 from app.media")).rowCount, 0);
+  assert.equal((await admin.query("select 1 from app.messages")).rowCount, 0);
+});
+
+test("a link to a file being sent works for 15 minutes at most", () => {
+  let now = 1_000_000;
+  const held = mediaHost(() => now);
+  const [token] = held.add([{ contentType: "image/png", data: Buffer.from("x") }]);
+  now += LINK_TTL_MS - 1;
+  assert.ok(held.get(token!));
+  now += 1;
+  assert.equal(held.get(token!), undefined);
+});
+
+test("files that break Twilio's MMS limits are refused before Twilio, in the page and on the server", async () => {
+  const { a } = await twoApprovedDevices();
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+  const png = picture("image/png", 10, 1);
+  const bad: unknown[] = [
+    Array.from({ length: 11 }, () => ({ contentType: "image/png", data: b64(png.data) })),
+    [{ contentType: "image/svg+xml", data: b64(png.data) }],
+    [{ contentType: "text/html", data: b64(png.data) }],
+    [{ contentType: "image/png", data: "" }],
+    [{ contentType: "image/png", data: "not base64!" }],
+    [{ contentType: "image/png" }],
+    [{ contentType: "image/png", data: b64(new Uint8Array(MAX_FILES_BYTES - 5)) }, { contentType: "image/gif", data: b64(new Uint8Array(6)) }],
+    "a picture",
+    { contentType: "image/png", data: b64(png.data) },
+  ];
+  for (const media of bad) await rejectsWith(a.api.post("/api/messages/send", { to: "+15551234567", body: "hi", media }), 400);
+  for (const files of [
+    Array.from({ length: 11 }, () => png),
+    [picture("image/webp", 10, 1)],
+    [picture("image/png", MAX_FILES_BYTES - 5, 1), picture("image/gif", 6, 1)],
+  ]) {
+    await assert.rejects(M.send(a.api, "+15551234567", "hi", files));
+  }
+  assert.equal(twilioCalls.length, 0);
+
+  // Exactly at the limits is fine: 10 files, 5 MB in all.
+  const atLimit = Array.from({ length: 10 }, (_, i) => picture(i % 2 ? "image/jpeg" : "image/gif", MAX_FILES_BYTES / 10, i));
+  await M.send(a.api, "+15551234567", "", atLimit);
+  assert.equal(twilioCalls[0]!.form.getAll("MediaUrl").length, 10);
+});
+
+test("only an approved device gets a sealed file, and the link route gives nothing without a held link", async () => {
+  const { a } = await twoApprovedDevices();
+  twilioAnswer = accepted(0x55);
+  await M.send(a.api, "+15551234567", "", [picture("image/png", 50, 3)]);
+  const pending = await newDevice("Stranger C");
+  for (const api of [pending.api, await signedIn()]) await rejectsWith(api.get(`/api/media?sid=${sid(0x55)}&n=0`), 403);
+  for (const query of ["sid=nope&n=0", `sid=${sid(0x55)}&n=-1`, `sid=${sid(0x55)}&n=x`, `sid=${sid(0x55)}`]) {
+    await rejectsWith(a.api.get(`/api/media?${query}`), 400);
+  }
+  // A file not stored (yet) is a 404, which the page shows as still on its way.
+  await rejectsWith(a.api.get(`/api/media?sid=${sid(0x55)}&n=1`), 404);
+  assert.equal(await M.loadMedia(a.api, K, a.key, a.state, sid(0x55), 1), null);
+
+  // Any other token, or none, is a 404, signed in or not.
+  for (const query of ["", "?t=", `?t=${"A".repeat(43)}`, `?t=${"A".repeat(44)}`]) {
+    assert.equal((await fetch(`${base}/twilio/media${query}`)).status, 404, query);
+  }
+});
+
+test("the page shows only plain raster pictures inline; anything else is a download", () => {
+  for (const type of ["image/jpeg", "image/png", "image/gif", "image/webp"]) assert.equal(M.showsInline(type), true, type);
+  for (const type of ["image/svg+xml", "text/html", "application/pdf", "video/mp4", "text/vcard", ""]) assert.equal(M.showsInline(type), false, type);
 });

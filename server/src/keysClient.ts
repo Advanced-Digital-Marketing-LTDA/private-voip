@@ -249,7 +249,12 @@ export const KEYS_SCRIPT = `"use strict";
     return open(key, unb64url(state.accountPublicKey), box, "message", aad);
   }
 
-  const api = { b64url, unb64url, seal, open, deviceCode, recoveryText, parseRecovery, newDeviceKey, loadDevice, startSetup, finishSetup, accountKey, approve, recover, openMessage };
+  /** Opens a file of a text the server sealed to the account key. */
+  function openMedia(key, state, box, aad) {
+    return open(key, unb64url(state.accountPublicKey), box, "media", aad);
+  }
+
+  const api = { b64url, unb64url, seal, open, deviceCode, recoveryText, parseRecovery, newDeviceKey, loadDevice, startSetup, finishSetup, accountKey, approve, recover, openMessage, openMedia };
   globalThis.PrivateVoipKeys = Object.freeze(api);
 
   if (typeof document === "undefined" || document.body.dataset.page !== "home") return;

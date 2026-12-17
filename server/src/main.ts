@@ -4,6 +4,7 @@ import pg from "pg";
 import { createApp } from "./app.js";
 import { loadConfig, loadTwilioConfig } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
+import { mediaHost } from "./mediaHost.js";
 import { startCatchUp } from "./texts.js";
 
 const config = loadConfig(process.env);
@@ -25,15 +26,18 @@ pool.on("error", (err) => {
   console.error(JSON.stringify({ event: "db_pool_error", message: String(err) }));
 });
 
-const app = createApp(pool, config, twilio, fetch);
+// Files being sent as MMS, held in memory until Twilio has fetched them.
+const host = mediaHost();
+const app = createApp(pool, config, twilio, fetch, host);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {
   console.log(JSON.stringify({ event: "listening", port: config.port }));
 });
 
-// Texts that arrived while the app was down: fetched now, and every few minutes after.
-const catchUp = startCatchUp(pool, twilio, fetch);
+// Texts that arrived while the app was down, and media still on Twilio: now, and every
+// few minutes after.
+const catchUp = startCatchUp(pool, twilio, host, fetch);
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {

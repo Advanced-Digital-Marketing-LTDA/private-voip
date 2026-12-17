@@ -1,5 +1,6 @@
 // Twilio, both ways: checking that a webhook really came from Twilio, listing the
-// texts Twilio holds for the catch-up, and sending texts.
+// texts Twilio holds for the catch-up, sending texts, and fetching and deleting the
+// media Twilio keeps for a message.
 //
 // Webhook signatures (Twilio "Sign webhooks with shared keys" and "Webhooks security",
 // both updated Nov 18, 2026): Twilio names the key and algorithm in
@@ -22,6 +23,7 @@ const PAGE_SIZE = 100;
 /** A ceiling on pages per catch-up, so a bad next-page link can't loop forever. */
 export const MAX_PAGES = 100;
 export const MESSAGE_SID = /^(SM|MM)[0-9a-f]{32}$/;
+export const MEDIA_SID = /^ME[0-9a-f]{32}$/;
 
 /**
  * Twilio's libraries sort with JavaScript's default order: by UTF-16 code unit, not by
@@ -96,7 +98,7 @@ export interface ListedMessage {
 
 export type Fetch = (
   url: string,
-  init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string },
+  init: { method?: "GET" | "POST" | "DELETE"; headers: Record<string, string>; body?: string },
 ) => Promise<Response>;
 
 function listed(raw: unknown): ListedMessage | null {
@@ -162,10 +164,13 @@ export class SendError extends Error {
 
 /**
  * Sends one text from this app's number with the restricted API key, which needs the
- * Messages create permission. Twilio answers 201 with the new message's SID; anything
+ * Messages create permission. Each media URL is one file Twilio fetches and sends as MMS. Twilio answers 201 with the new message's SID; anything
  * else is a SendError.
  */
-export async function sendText(config: TwilioConfig, to: string, body: string, fetchFn: Fetch): Promise<string> {
+export async function sendText(config: TwilioConfig, to: string, body: string, mediaUrls: readonly string[], fetchFn: Fetch): Promise<string> {
+  const form = new URLSearchParams({ From: config.phoneNumber, To: to });
+  if (body !== "") form.set("Body", body);
+  for (const url of mediaUrls) form.append("MediaUrl", url);
   const res = await fetchFn(`${API}/2010-04-01/Accounts/${config.accountSid}/Messages.json`, {
     method: "POST",
     headers: {
@@ -173,7 +178,7 @@ export async function sendText(config: TwilioConfig, to: string, body: string, f
       accept: "application/json",
       "content-type": "application/x-www-form-urlencoded",
     },
-    body: new URLSearchParams({ From: config.phoneNumber, To: to, Body: body }).toString(),
+    body: form.toString(),
   });
   const data = (await res.json().catch(() => ({}))) as { sid?: unknown; code?: unknown; message?: unknown };
   if (res.status !== 201) {
@@ -199,4 +204,70 @@ async function fetchPage(fetchFn: Fetch, url: string, authorization: string): Pr
   });
   const next = typeof data.next_page_uri === "string" && data.next_page_uri !== "" ? data.next_page_uri : null;
   return { messages, next };
+}
+
+const messagePath = (config: TwilioConfig, messageSid: string) => `${API}/2010-04-01/Accounts/${config.accountSid}/Messages/${messageSid}`;
+
+/** A message's status, such as "queued" or "delivered". Needs the Messages read permission. */
+export async function messageStatus(config: TwilioConfig, messageSid: string, fetchFn: Fetch): Promise<string> {
+  const res = await fetchFn(`${messagePath(config, messageSid)}.json`, { headers: { authorization: `Basic ${basic(config)}`, accept: "application/json" } });
+  if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the message status`);
+  const data = (await res.json()) as { status?: unknown };
+  if (typeof data.status !== "string") throw new Error("Twilio's message had no status");
+  return data.status;
+}
+
+/** One file Twilio keeps for a message. */
+export interface ListedMedia {
+  readonly sid: string;
+  readonly contentType: string;
+}
+
+/** Twilio allows at most 10 files on a message; one page of 100 holds them all. */
+const MEDIA_PAGE_SIZE = 100;
+
+/** The files Twilio still keeps for a message. Needs the Messages media list permission. */
+export async function listMedia(config: TwilioConfig, messageSid: string, fetchFn: Fetch): Promise<ListedMedia[]> {
+  const res = await fetchFn(`${messagePath(config, messageSid)}/Media.json?PageSize=${MEDIA_PAGE_SIZE}`, {
+    headers: { authorization: `Basic ${basic(config)}`, accept: "application/json" },
+  });
+  if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the media list`);
+  const data = (await res.json()) as { media_list?: unknown; next_page_uri?: unknown };
+  if (!Array.isArray(data.media_list)) throw new Error("Twilio's media list had no media_list array");
+  if (typeof data.next_page_uri === "string" && data.next_page_uri !== "") throw new Error("Twilio listed more media than one page holds");
+  return data.media_list.map((raw: unknown) => {
+    const m = (raw ?? {}) as Record<string, unknown>;
+    if (typeof m.sid !== "string" || !MEDIA_SID.test(m.sid) || typeof m.content_type !== "string" || !CONTENT_TYPE.test(m.content_type)) {
+      throw new Error("Twilio's media list held a file this app can't read");
+    }
+    return { sid: m.sid, contentType: m.content_type.toLowerCase() };
+  });
+}
+
+/** type/subtype, as a content type is written; parameters such as charset aren't kept. */
+export const CONTENT_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$/;
+
+/** Twilio takes at most 5 MB per message; anything far past that isn't a real file. */
+export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+
+/** One file's bytes. Holds plaintext: never log it or store it as it is. Needs the Messages media read permission. */
+export async function fetchMedia(config: TwilioConfig, messageSid: string, mediaSid: string, fetchFn: Fetch): Promise<Buffer> {
+  // Twilio may answer with a redirect to where it stores the file; fetch follows it and
+  // drops the Authorization header when the redirect leaves api.twilio.com.
+  const res = await fetchFn(`${messagePath(config, messageSid)}/Media/${mediaSid}`, { headers: { authorization: `Basic ${basic(config)}` } });
+  if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the media file`);
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (declared > MAX_MEDIA_BYTES) throw new Error("Twilio's media file is larger than this app accepts");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > MAX_MEDIA_BYTES) throw new Error("Twilio's media file is larger than this app accepts");
+  return bytes;
+}
+
+/** Deletes one file from Twilio; one that's already gone counts as deleted. Needs the Messages media delete permission. */
+export async function deleteMedia(config: TwilioConfig, messageSid: string, mediaSid: string, fetchFn: Fetch): Promise<void> {
+  const res = await fetchFn(`${messagePath(config, messageSid)}/Media/${mediaSid}.json`, {
+    method: "DELETE",
+    headers: { authorization: `Basic ${basic(config)}`, accept: "application/json" },
+  });
+  if (res.status !== 204 && res.status !== 404) throw new Error(`Twilio answered ${res.status} to deleting a media file`);
 }
