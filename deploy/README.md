@@ -123,8 +123,17 @@ Texts to the number reach `POST /twilio/sms`. The app checks Twilio's signature 
 
 The app won't start until steps 1 to 4 are done, so do them before merging. Steps 1 and 2 add new Twilio keys and a rule that covers only URLs under `https://APP_HOST/twilio/`; nothing else on the account changes.
 
-1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once.
-2. **Webhook shared key, setting and rule** (Twilio's webhook configuration API; there is no Console page for it). On the server, as root, with a Standard API key in `KEY` and `SECRET` (Console → API keys & auth tokens; delete it once this step is done). The open encrypted volume and `/srv/private-voip/secrets` from step 3's first line must exist. The shared key's secret goes straight into its file and is never shown:
+1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once. Permissions → **Comms** → Messages is a different product and doesn't work. To see or set what Twilio stores for the key (it needs the Auth Token, from the Console home page):
+
+   ```sh
+   read -rsp 'Auth Token: ' AT; echo
+   curl -s -X POST "https://iam.twilio.com/v1/Keys/SK_SID" -u "AC_SID:$AT" \
+     --data-urlencode 'Policy={"allow":["/twilio/messaging/messages/list","/twilio/messaging/messages/read"]}'
+   unset AT
+   ```
+
+   The answer's `policy` must list exactly those two.
+2. **Webhook shared key, setting and rule** (Twilio's webhook configuration API; there is no Console page for it). On the server, as root, with a Standard API key in `KEY` and `SECRET` (Console → API keys & auth tokens; keep it until step 5 is done, then delete it). The open encrypted volume and `/srv/private-voip/secrets` from step 3's first line must exist. The shared key's secret goes straight into its file and is never shown:
 
    ```sh
    # Shared key: its secret goes straight into the file.
@@ -173,4 +182,4 @@ The app won't start until steps 1 to 4 are done, so do them before merging. Step
    | `TWILIO_API_KEY_SID` | the catch-up key's SID (`SK…`) |
    | `TWILIO_WEBHOOK_KEY_ID` | the shared key id (`webhooks_sharedkey_…`) |
 
-5. After the deploy: Twilio Console → the number → Messaging → **A message comes in** → Webhook, `https://APP_HOST/twilio/sms`, HTTP POST. Text the number; `select twilio_sid, received_via from app.messages` should show one row. To check the catch-up, stop the `app` container, text the number, start it again: the text appears with `received_via` = `catch-up` and the log shows `catch_up_done`.
+5. After the deploy: Twilio Console → the number → Messaging → **A message comes in** → Webhook, `https://APP_HOST/twilio/sms`, HTTP POST. If the number is in a Messaging Service (its texts show an `MG…` `messaging_service_sid`), keep it there (an A2P campaign works through the service) and set the service to use the number's webhook: Messaging → Services → the service → Integration → Incoming Messages → **Defer to sender's webhook**, or `curl -X POST https://messaging.twilio.com/v1/Services/MG_SID -u "$KEY:$SECRET" --data-urlencode UseInboundWebhookOnNumber=true`. That changes where every number in that service sends incoming texts, so list the service's numbers first. Texts holding a one-time code can fail with Twilio error 30038 (OTP Message Body Filtered) before they reach the app, even on a Full account; Twilio Support can allow them for the number. Then delete the Standard key from step 2 and run `unset KEY SECRET`. Text the number; `select twilio_sid, received_via from app.messages` should show one row. To check the catch-up, stop the `app` container, text the number, start it again: the text appears with `received_via` = `catch-up` and the log shows `catch_up_done`.
