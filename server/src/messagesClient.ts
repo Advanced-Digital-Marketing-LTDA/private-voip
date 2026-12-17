@@ -139,11 +139,17 @@ export const MESSAGES_SCRIPT = `"use strict";
   const MAX_OPEN_FILES = 30;
   /** The thread's attachment places, by id, so an evicted file can load again when seen. */
   const slots = new Map();
+  /** Ids of the places near the screen now; their files are never evicted. */
+  const near = new Set();
   const observer = new IntersectionObserver((seen) => {
     for (const e of seen) {
-      if (!e.isIntersecting) continue;
-      observer.unobserve(e.target);
-      loadSlot(e.target);
+      const id = e.target.dataset.sid + "|" + e.target.dataset.n;
+      if (!e.isIntersecting) {
+        near.delete(id);
+        continue;
+      }
+      near.add(id);
+      if (e.target.dataset.state === "waiting") loadSlot(e.target);
     }
   }, { rootMargin: "400px 0px" });
   const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
@@ -154,6 +160,7 @@ export const MESSAGES_SCRIPT = `"use strict";
   function keepFilesOf(texts) {
     observer.disconnect();
     slots.clear();
+    near.clear();
     shownFiles = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
     for (const [id, entry] of fileUrls) {
       if (!shownFiles.has(id)) {
@@ -192,8 +199,11 @@ export const MESSAGES_SCRIPT = `"use strict";
       extension: Object.hasOwn(EXTENSIONS, file.contentType) ? EXTENSIONS[file.contentType] : "",
     };
     fileUrls.set(id, entry);
+    // Oldest first, but never one near the screen: when more than MAX_OPEN_FILES are in
+    // view at once they all stay open, rather than evicting and reloading each other.
     for (const [oldId, old] of fileUrls) {
       if (fileUrls.size <= MAX_OPEN_FILES) break;
+      if (near.has(oldId)) continue;
       URL.revokeObjectURL(old.url);
       fileUrls.delete(oldId);
       const slot = slots.get(oldId);
@@ -202,10 +212,10 @@ export const MESSAGES_SCRIPT = `"use strict";
     return entry;
   }
 
-  /** Shows a place for the file; it loads once scrolled near the screen. */
+  /** Shows a place for the file; it loads once it next comes near the screen. */
   function waitForSight(slot) {
+    slot.dataset.state = "waiting";
     slot.textContent = "Attachment " + (Number(slot.dataset.n) + 1) + " opens when you scroll to it.";
-    observer.observe(slot);
   }
 
   function showFile(item, sid, n) {
@@ -215,11 +225,13 @@ export const MESSAGES_SCRIPT = `"use strict";
     item.append(slot);
     slots.set(sid + "|" + n, slot);
     waitForSight(slot);
+    observer.observe(slot);
   }
 
   function loadSlot(slot) {
     const sid = slot.dataset.sid;
     const n = Number(slot.dataset.n);
+    slot.dataset.state = "loading";
     slot.textContent = "Opening attachment " + (n + 1) + "…";
     fileUrl(sid, n).then((file) => {
       if (file?.stale) return;
