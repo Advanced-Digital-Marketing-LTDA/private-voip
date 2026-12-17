@@ -349,6 +349,10 @@ export const MESSAGES_SCRIPT = `"use strict";
   }));
 
   $("messages-refresh").addEventListener("click", () => act(reload));
+  // push.js says a push came in while this tab is open.
+  document.addEventListener("private-voip:arrived", () => {
+    if (key !== null) act(reload);
+  });
   $("send-form").addEventListener("submit", (event) => {
     event.preventDefault();
     act(async () => {

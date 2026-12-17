@@ -658,3 +658,18 @@ test("a scheduled catch-up that stores texts pushes once, and one that stores no
   assert.deepEqual(await run([twilioMessage({ sid: sid(1) }), twilioMessage({ sid: sid(2) })]), ["text"]);
   assert.deepEqual(await run([twilioMessage({ sid: sid(1) })]), []);
 });
+
+test("a scheduled catch-up that stores a text and then fails still pushes, and the next run doesn't push it again", async () => {
+  mock.method(console, "log", () => {});
+  mock.method(console, "error", () => {});
+  const run = async (pages: Parameters<typeof fakeTwilioList>[0]) => {
+    const recorded = recordPushes();
+    const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fakeTwilioList(pages).fetch, recorded, 60_000);
+    await new Promise((r) => setTimeout(r, 300));
+    scheduled.stop();
+    return recorded.kinds;
+  };
+  assert.deepEqual(await run([{ messages: [twilioMessage({ sid: sid(1) })] }, { messages: [], status: 500 }]), ["text"]);
+  assert.deepEqual((await rows()).map((r) => r.twilio_sid), [sid(1)]);
+  assert.deepEqual(await run([{ messages: [twilioMessage({ sid: sid(1) })] }]), []);
+});

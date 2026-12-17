@@ -10,11 +10,15 @@ const TITLES = { text: "New text", call: "Incoming call" };
 
 self.addEventListener("push", (event) => {
   const kind = event.data.json().kind;
-  event.waitUntil(self.registration.showNotification(TITLES[kind], {
-    tag: kind,
-    renotify: true,
-    requireInteraction: kind === "call",
-  }));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(TITLES[kind], {
+      tag: kind,
+      renotify: true,
+      requireInteraction: kind === "call",
+    });
+    // An open app reloads its history, so the tab a notification focuses is current.
+    for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) c.postMessage({ arrived: kind });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
@@ -49,7 +53,9 @@ export const PUSH_SCRIPT = `"use strict";
     const res = await fetch("/api/push/key", { credentials: "same-origin" });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
-    return data.publicKey;
+    // As bytes: every browser takes a BufferSource; not all take the base64url string.
+    const b64 = data.publicKey.replaceAll("-", "+").replaceAll("_", "/");
+    return Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
   }
 
   const registration = () => navigator.serviceWorker.register("/sw.js", { scope: "/" });
@@ -99,6 +105,11 @@ export const PUSH_SCRIPT = `"use strict";
   };
 
   document.addEventListener("private-voip:approved", () => act(start), { once: true });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data?.arrived !== undefined) document.dispatchEvent(new CustomEvent("private-voip:arrived"));
+    });
+  }
   $("push-on").addEventListener("click", () => act(turnOn));
   $("push-off").addEventListener("click", () => act(turnOff));
 })();

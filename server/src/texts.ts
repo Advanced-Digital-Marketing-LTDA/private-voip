@@ -280,7 +280,7 @@ export async function catchUp(
 
 /**
  * Runs the catch-up, then the media sync, now and every few minutes; a run never starts
- * while one is going. A run that stores texts sends one "text" push.
+ * while one is going. A run that stores texts sends one "text" push, even if it fails later.
  */
 export function startCatchUp(
   db: pg.Pool,
@@ -295,9 +295,17 @@ export function startCatchUp(
     if (running) return;
     running = true;
     try {
-      const { checked, stored } = await catchUp(db, config, fetchFn);
-      console.log(JSON.stringify({ event: "catch_up_done", checked, stored }));
-      if (stored > 0) void push.notify("text");
+      // Database time, so the check below compares like with like.
+      const since = (await db.query<{ t: Date }>("select now() as t")).rows[0]?.t;
+      try {
+        const { checked, stored } = await catchUp(db, config, fetchFn);
+        console.log(JSON.stringify({ event: "catch_up_done", checked, stored }));
+      } finally {
+        // Texts stored before a run fails part way are kept and won't count as new next time,
+        // so the push goes out for whatever this run stored, finished or not.
+        const fresh = await db.query("select 1 from app.messages where received_via = 'catch-up' and created_at >= $1 limit 1", [since]);
+        if (fresh.rowCount === 1) void push.notify("text");
+      }
     } catch (err) {
       console.error(JSON.stringify({ event: "catch_up_failed", message: err instanceof Error ? err.message : String(err) }));
     }
