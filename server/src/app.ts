@@ -295,7 +295,8 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
         } catch (err) {
           if (!(err instanceof SendError)) throw err;
           console.error(JSON.stringify({ event: "twilio_text_refused", status: err.twilioStatus, code: err.code }));
-          throw new HttpError(502, `Twilio didn't send it: ${err.message}${err.code === null ? "" : ` (code ${err.code})`}`);
+          const code = err.code === null ? "" : ` (code ${err.code})`;
+          throw new HttpError(502, `Twilio didn't send it: ${err.message}${code}`);
         }
       },
     },

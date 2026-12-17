@@ -18,7 +18,7 @@ export class HttpFailure extends Error {
 export async function signedInApi(admin: pg.Pool, base: string) {
   const token = newToken();
   const passkey = randomBytes(16).toString("base64url");
-  await admin.query("insert into app.passkeys (id, public_key, label) values ($1, '\\x00', 'test')", [passkey]);
+  await admin.query("insert into app.passkeys (id, public_key, label) values ($1, $2, 'test')", [passkey, Buffer.of(0)]);
   await admin.query("insert into app.sessions (token_hash, passkey_id, expires_at) values ($1, $2, now() + interval '1 hour')", [
     hashToken(token),
     passkey,
@@ -37,7 +37,13 @@ export async function signedInApi(admin: pg.Pool, base: string) {
 /** A device key store kept in memory, like one browser's IndexedDB. */
 export function memoryStore() {
   let saved: unknown;
-  return { get: async () => saved, put: async (d: unknown) => void (saved = d) };
+  return {
+    get: () => Promise.resolve(saved),
+    put(device: unknown) {
+      saved = device;
+      return Promise.resolve();
+    },
+  };
 }
 
 export const rejectsWith = (p: Promise<unknown>, status: number) =>
