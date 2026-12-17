@@ -123,8 +123,8 @@ Texts to the number reach `POST /twilio/sms`. The app checks Twilio's signature 
 
 The app won't start until steps 1 to 4 are done, so do them before merging. Steps 1 and 2 add new Twilio keys and a rule that covers only URLs under `https://APP_HOST/twilio/`; nothing else on the account changes.
 
-1. **Catch-up key.** Twilio Console → API keys & tokens → Create API key → type **Restricted**, name `private-voip catch-up`, with only the permission to read Messages. Keep its SID (`SK…`) and secret.
-2. **Webhook shared key.** On your own computer, with a Standard (or Main) API key in `KEY` and `SECRET`:
+1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once.
+2. **Webhook shared key.** On your own computer, with a Standard API key in `KEY` and `SECRET` (make one on the same Console page; you can delete it once this step is done):
 
    ```sh
    # The secret appears only in this answer: keep it, with the id (webhooks_sharedkey_…).
