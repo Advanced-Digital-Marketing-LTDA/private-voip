@@ -125,6 +125,8 @@ export async function sendAndStore(
     return { sid, arrivedAt };
   } catch (err) {
     await client.query("rollback").catch(() => {});
+    // Not stored, so it can't be shown or synced: end the links now rather than at expiry.
+    host.release(sid);
     throw err;
   } finally {
     client.release();

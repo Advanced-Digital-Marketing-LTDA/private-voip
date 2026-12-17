@@ -256,11 +256,27 @@ export async function fetchMedia(config: TwilioConfig, messageSid: string, media
   // drops the Authorization header when the redirect leaves api.twilio.com.
   const res = await fetchFn(`${messagePath(config, messageSid)}/Media/${mediaSid}`, { headers: { authorization: `Basic ${basic(config)}` } });
   if (res.status !== 200) throw new Error(`Twilio answered ${res.status} to the media file`);
-  const declared = Number(res.headers.get("content-length") ?? "0");
-  if (declared > MAX_MEDIA_BYTES) throw new Error("Twilio's media file is larger than this app accepts");
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > MAX_MEDIA_BYTES) throw new Error("Twilio's media file is larger than this app accepts");
-  return bytes;
+  const tooLarge = "Twilio's media file is larger than this app accepts";
+  if (Number(res.headers.get("content-length") ?? "0") > MAX_MEDIA_BYTES) {
+    await res.body?.cancel();
+    throw new Error(tooLarge);
+  }
+  // Read chunk by chunk and stop at the limit, whatever content-length said (or didn't).
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  if (reader === undefined) throw new Error("Twilio's media file had no body");
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_MEDIA_BYTES) {
+      await reader.cancel();
+      throw new Error(tooLarge);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** Deletes one file from Twilio; one that's already gone counts as deleted. Needs the Messages media delete permission. */

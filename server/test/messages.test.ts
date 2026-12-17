@@ -343,6 +343,7 @@ test("files that break Twilio's MMS limits are refused before Twilio, in the pag
     [{ contentType: "text/html", data: b64(png.data) }],
     [{ contentType: "image/png", data: "" }],
     [{ contentType: "image/png", data: "not base64!" }],
+    [{ contentType: "image/png", data: `${b64(png.data)}AAA` }],
     [{ contentType: "image/png" }],
     [{ contentType: "image/png", data: b64(new Uint8Array(MAX_FILES_BYTES - 5)) }, { contentType: "image/gif", data: b64(new Uint8Array(6)) }],
     "a picture",

@@ -6,7 +6,7 @@ import pg from "pg";
 import { mediaHost } from "../src/mediaHost.js";
 import { open } from "../src/sealed.js";
 import { catchUp, mediaAad, messageAad, OVERLAP_MS, startCatchUp, syncMedia } from "../src/texts.js";
-import { expectedSignature, MAX_PAGES, type Fetch } from "../src/twilio.js";
+import { expectedSignature, MAX_MEDIA_BYTES, MAX_PAGES, type Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
 import { serveApp } from "./helpers/server.js";
 import { NO_TWILIO, TWILIO, twilioMedia, type FakeFile } from "./helpers/twilio.js";
@@ -241,10 +241,11 @@ test("a file that fails to download or delete is retried later, never stored twi
   const files = [fakeFile(1, "image/png"), fakeFile(2, "image/gif"), fakeFile(3, "image/jpeg")];
   const twilioFiles = { [mms]: [...files] };
   let failing = true;
+  let deleteFailures = 1;
   const fail = (method: string, url: string) => {
     if (!failing) return null;
     if (method === "GET" && url.endsWith(mediaSid(2))) return 500;
-    if (method === "DELETE" && url.includes(mediaSid(1))) return 503;
+    if (method === "DELETE" && url.includes(mediaSid(1)) && deleteFailures-- > 0) return 503;
     return null;
   };
   mock.method(console, "error", () => {});
@@ -256,10 +257,11 @@ test("a file that fails to download or delete is retried later, never stored twi
   assert.deepEqual((await mediaRows(mms)).map((r) => r.twilio_media_sid), [mediaSid(1)]);
   assert.equal(await clearedAt(mms), null);
 
-  // Still failing: file 1 isn't stored again, file 2 still can't be fetched.
+  // Next run: file 1 isn't stored again but its delete now goes through; file 2 still can't be fetched.
   const host = mediaHost();
   assert.deepEqual(await syncMedia(pool, TWILIO, host, twilioMedia({ files: twilioFiles, fail }).fetch), { cleared: 0, waiting: 0, failed: 1 });
   assert.deepEqual((await mediaRows(mms)).map((r) => r.twilio_media_sid), [mediaSid(1)]);
+  assert.deepEqual(twilioFiles[mms]!.map((f) => f.sid), [mediaSid(2), mediaSid(3)]);
 
   failing = false;
   assert.deepEqual(await syncMedia(pool, TWILIO, host, twilioMedia({ files: twilioFiles }).fetch), { cleared: 1, waiting: 0, failed: 0 });
@@ -270,6 +272,31 @@ test("a file that fails to download or delete is retried later, never stored twi
   assert.ok(await clearedAt(mms));
   // Done: the next run has nothing to do.
   assert.deepEqual(await syncMedia(pool, TWILIO, host, NO_TWILIO), { cleared: 0, waiting: 0, failed: 0 });
+});
+
+test("a file larger than the limit is refused while it downloads, even without a content-length", async () => {
+  const mms = sid(8, "MM");
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: mms, media: "1" })] }]).fetch);
+  const chunk = new Uint8Array(1024 * 1024);
+  let pulled = 0;
+  const list = twilioMedia({ files: { [mms]: [fakeFile(1, "image/png")] } });
+  const fetchFn: Fetch = async (url, init) => {
+    if (!url.endsWith(mediaSid(1))) return list.fetch(url, init);
+    // A chunked answer, no content-length, far past the limit.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 2 * MAX_MEDIA_BYTES + 8 * chunk.length) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(body, { status: 200 });
+  };
+  mock.method(console, "error", () => {});
+  assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), fetchFn), { cleared: 0, waiting: 0, failed: 1 });
+  assert.ok(pulled <= MAX_MEDIA_BYTES + 4 * chunk.length, `read ${pulled} bytes`);
+  assert.deepEqual(await mediaRows(mms), []);
+  assert.equal(list.calls.some((c) => c.method === "DELETE"), false);
 });
 
 test("pictures in a text the catch-up found, or in one stored before this change, are sealed and deleted from Twilio too", async () => {

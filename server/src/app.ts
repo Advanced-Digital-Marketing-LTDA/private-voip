@@ -167,7 +167,8 @@ function outboundFiles(media: unknown): OutboundFile[] {
     if (typeof contentType !== "string" || !SENDABLE_TYPES.has(contentType)) {
       throw new HttpError(400, "Only JPEG, PNG and GIF pictures can be sent");
     }
-    if (typeof data !== "string" || !BASE64URL.test(data)) throw new HttpError(400, "A file's data must be base64url");
+    // A length of 1 more than a multiple of 4 can't be base64url; Node would silently drop the last character.
+    if (typeof data !== "string" || !BASE64URL.test(data) || data.length % 4 === 1) throw new HttpError(400, "A file's data must be base64url");
     const bytes = Buffer.from(data, "base64url");
     if (bytes.length === 0) throw new HttpError(400, "A file is empty");
     total += bytes.length;
