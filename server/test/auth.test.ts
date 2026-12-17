@@ -13,7 +13,7 @@ import { migrate } from "../src/migrate.js";
 import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
-import { TWILIO } from "./helpers/twilio.js";
+import { NO_TWILIO, TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
 const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
@@ -26,7 +26,7 @@ let base: string;
 
 before(async () => {
   await migrate(env("TEST_OWNER_URL"));
-  app = createApp(pool, RP, TWILIO);
+  app = createApp(pool, RP, TWILIO, NO_TWILIO);
   server = createServer((req, res) => app.handle(req, res));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -176,7 +176,7 @@ test("with a session, the protected routes answer and unknown paths are 404", as
   const { browser } = await signedIn();
   assert.deepEqual((await browser.request("GET", "/api/session")).data, { passkey: "Test phone" });
   assert.equal((await browser.request("GET", "/")).status, 200);
-  assert.equal((await browser.request("GET", "/api/messages")).status, 404);
+  assert.equal((await browser.request("GET", "/api/no-such-route")).status, 404);
 });
 
 test("there is no sign-up: registering needs an enrollment link", async () => {

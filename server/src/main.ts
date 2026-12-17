@@ -25,7 +25,7 @@ pool.on("error", (err) => {
   console.error(JSON.stringify({ event: "db_pool_error", message: String(err) }));
 });
 
-const app = createApp(pool, config, twilio);
+const app = createApp(pool, config, twilio, fetch);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {

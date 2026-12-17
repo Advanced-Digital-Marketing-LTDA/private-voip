@@ -244,7 +244,7 @@ export const KEYS_SCRIPT = `"use strict";
     }
   }
 
-  /** Opens a text the server sealed to the account key (used from slice 5 on). */
+  /** Opens a text the server sealed to the account key. */
   function openMessage(key, state, box, aad) {
     return open(key, unb64url(state.accountPublicKey), box, "message", aad);
   }
@@ -294,6 +294,7 @@ export const KEYS_SCRIPT = `"use strict";
 
   const label = () => (navigator.userAgentData?.platform || "Browser") + " added " + new Date().toISOString().slice(0, 10);
   let started = null;
+  let announced = false;
 
   async function render() {
     for (const id of ["keys-setup", "keys-recovery", "keys-pending", "keys-approved"]) show(id, false);
@@ -333,6 +334,11 @@ export const KEYS_SCRIPT = `"use strict";
     }
     if (list.children.length === 0) list.append("No devices are waiting.");
     show("keys-approved", true);
+    // messages.js opens the history once this device can read it.
+    if (!announced) {
+      announced = true;
+      document.dispatchEvent(new CustomEvent("private-voip:approved", { detail: { device, state } }));
+    }
     return { device, state };
   }
 

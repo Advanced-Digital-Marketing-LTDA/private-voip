@@ -117,4 +117,19 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       insert into app.inbound_sync (started_at, synced_through) values (now(), now());
     `,
   },
+  {
+    id: 4,
+    name: "sent texts",
+    sql: `
+      -- Texts sent from an approved device: stored once Twilio has accepted them, sealed
+      -- like inbound ones. "sent" is how every outbound text arrives, and only outbound ones.
+      alter table app.messages drop constraint messages_received_via_check;
+      alter table app.messages add constraint messages_received_via_check
+        check (received_via in ('webhook', 'catch-up', 'sent'));
+      alter table app.messages add constraint messages_sent_is_outbound
+        check ((direction = 'outbound') = (received_via = 'sent'));
+      create index messages_arrived_at_sid on app.messages (arrived_at desc, twilio_sid desc);
+      drop index app.messages_arrived_at;
+    `,
+  },
 ];

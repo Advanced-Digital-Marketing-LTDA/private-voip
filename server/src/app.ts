@@ -12,12 +12,13 @@ import {
   type RelyingParty,
   type Session,
 } from "./auth.js";
-import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, setUpAccount } from "./devices.js";
+import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, requireApprovedDevice, setUpAccount } from "./devices.js";
 import type { TwilioConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
+import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
-import { storeInbound } from "./texts.js";
-import { MESSAGE_SID, signatureProblem } from "./twilio.js";
+import { E164, listSealed, MAX_BODY_CHARS, sendAndStore, storeInbound } from "./texts.js";
+import { MESSAGE_SID, SendError, signatureProblem, type Fetch } from "./twilio.js";
 
 export const SESSION_COOKIE = "__Host-session";
 export const FLOW_COOKIE = "__Host-auth-flow";
@@ -138,7 +139,8 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
-export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig): App {
+/** `fetchFn` is how the app reaches Twilio's API to send texts. */
+export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch): App {
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
       "set-cookie": [cookie(SESSION_COOKIE, sessionToken, SESSION_TTL_MS), cookie(FLOW_COOKIE, "", 0)],
@@ -254,6 +256,49 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig): 
         },
       }),
     ),
+    {
+      method: "GET",
+      path: "/messages.js",
+      access: "session",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", MESSAGES_SCRIPT),
+    },
+    {
+      // Stored texts, still sealed, newest first; ?before=<sid> for the next page.
+      method: "GET",
+      path: "/api/messages",
+      access: "session",
+      async handle({ req, res, session }) {
+        await requireApprovedDevice(db, session!);
+        const before = new URL(req.url ?? "/", "http://local").searchParams.get("before");
+        if (before !== null && !MESSAGE_SID.test(before)) throw new HttpError(400, "before must be a message SID");
+        const page = await listSealed(db, before);
+        if (page === null) throw new HttpError(400, "before isn't a stored text");
+        json(res, 200, page);
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/messages/send",
+      access: "session",
+      async handle({ res, session, body }) {
+        await requireApprovedDevice(db, session!);
+        const { to, body: text } = await body();
+        if (typeof to !== "string" || !E164.test(to)) throw new HttpError(400, "to must be a number in E.164 form, such as +15551234567");
+        if (to === twilio.phoneNumber) throw new HttpError(400, "That's this app's own number");
+        if (typeof text !== "string" || text.trim() === "" || [...text].length > MAX_BODY_CHARS) {
+          throw new HttpError(400, `The message must have 1 to ${MAX_BODY_CHARS} characters`);
+        }
+        try {
+          const sent = await sendAndStore(db, twilio, to, text, fetchFn);
+          console.log(JSON.stringify({ event: "twilio_text_sent", sid: sent.sid }));
+          json(res, 200, { sid: sent.sid, arrivedAt: sent.arrivedAt.toISOString() });
+        } catch (err) {
+          if (!(err instanceof SendError)) throw err;
+          console.error(JSON.stringify({ event: "twilio_text_refused", status: err.twilioStatus, code: err.code }));
+          throw new HttpError(502, `Twilio didn't send it: ${err.message}${err.code === null ? "" : ` (code ${err.code})`}`);
+        }
+      },
+    },
     { method: "GET", path: "/", access: "session", handle: async ({ res, session }) => html(res, homePage(session?.label ?? "")) },
     {
       // Twilio's "A message comes in" webhook for this app's number.
