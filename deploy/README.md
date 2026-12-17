@@ -124,37 +124,45 @@ Texts to the number reach `POST /twilio/sms`. The app checks Twilio's signature 
 The app won't start until steps 1 to 4 are done, so do them before merging. Steps 1 and 2 add new Twilio keys and a rule that covers only URLs under `https://APP_HOST/twilio/`; nothing else on the account changes.
 
 1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once.
-2. **Webhook shared key.** On your own computer, with a Standard API key in `KEY` and `SECRET` (make one on the same Console page; you can delete it once this step is done):
+2. **Webhook shared key, setting and rule** (Twilio's webhook configuration API; there is no Console page for it). On the server, as root, with a Standard API key in `KEY` and `SECRET` (Console → API keys & auth tokens; delete it once this step is done). The open encrypted volume and `/srv/private-voip/secrets` from step 3's first line must exist. The shared key's secret goes straight into its file and is never shown:
 
    ```sh
-   # The secret appears only in this answer: keep it, with the id (webhooks_sharedkey_…).
-   curl -X POST https://webhooks.twilio.com/v1/Webhooks/SharedKeys -u "$KEY:$SECRET" \
-     -H 'Content-Type: application/json' -d '{"friendlyName":"private-voip"}'
+   # Shared key: its secret goes straight into the file.
+   R=$(curl -s -X POST https://webhooks.twilio.com/v1/Webhooks/SharedKeys -u "$KEY:$SECRET" -H 'Content-Type: application/json' -d '{"friendlyName":"private-voip"}')
+   SHARED_KEY_ID=$(printf '%s' "$R" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+   printf '%s' "$R" | python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' | sh -c 'umask 077; cat > /srv/private-voip/secrets/twilio-webhook-key-secret'
+   unset R; echo "$SHARED_KEY_ID"   # webhooks_sharedkey_…: this is TWILIO_WEBHOOK_KEY_ID
 
-   # A setting that signs with it; keep the setting id from the answer.
-   curl -X POST https://webhooks.twilio.com/v1/Webhooks/Settings -u "$KEY:$SECRET" \
-     -H 'Content-Type: application/json' -d '{"friendlyName":"private-voip",
-       "auth":{"source":"INLINE","value":{"scheme":"NONE"}},
-       "signature":{"type":"SHARED_KEY","sharedKeyId":"SHARED_KEY_ID","algorithm":"HMAC_SHA256"}}'
+   # Setting that signs with it.
+   SETTING_ID=$(curl -s -X POST https://webhooks.twilio.com/v1/Webhooks/Settings -u "$KEY:$SECRET" -H 'Content-Type: application/json' \
+     -d '{"friendlyName":"private-voip","auth":{"source":"INLINE","value":{"scheme":"NONE"}},"signature":{"type":"SHARED_KEY","sharedKeyId":"'"$SHARED_KEY_ID"'","algorithm":"HMAC_SHA256"}}' \
+     | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+   echo "$SETTING_ID"   # webhooks_setting_…
 
-   # Use that setting only for this app's Twilio URLs.
-   curl -i -X POST https://webhooks.twilio.com/v1/Webhooks/Rules -u "$KEY:$SECRET" \
-     -H 'Content-Type: application/json' -d '{"matchType":"PREFIX_MATCH",
-       "prefix":"https://APP_HOST/twilio/","settings":[{"settingId":"SETTING_ID","percentage":100}]}'
+   # Rule: use that setting only for this app's Twilio URLs.
+   OPERATION_ID=$(curl -s -D - -o /dev/null -X POST https://webhooks.twilio.com/v1/Webhooks/Rules -u "$KEY:$SECRET" -H 'Content-Type: application/json' \
+     -d '{"matchType":"PREFIX_MATCH","prefix":"https://APP_HOST/twilio/","settings":[{"settingId":"'"$SETTING_ID"'","percentage":100}]}' \
+     | awk -F': ' 'tolower($1)=="operation-id"{print $2}' | tr -d '\r')
+   echo "$OPERATION_ID"   # webhooks_operation_…
 
-   # Repeat until "status" is COMPLETED (usually under 90 seconds), with Operation-Id from the answer above.
-   curl https://webhooks.twilio.com/v1/Webhooks/Operations/OPERATION_ID -u "$KEY:$SECRET"
+   # Repeat until "status" is COMPLETED (usually under 90 seconds).
+   curl -s https://webhooks.twilio.com/v1/Webhooks/Operations/$OPERATION_ID -u "$KEY:$SECRET"
    ```
 
-3. **Secret files** on the server, on the encrypted volume (it must be open). Each `cat` waits for you to paste the secret and press Enter, then Ctrl-D:
+   Each `echo` must print an id. If one prints nothing, run the command before it without the `| python3 …` or `| awk …` part to see Twilio's error.
+
+3. **Secret files** on the server, on the encrypted volume (it must be open). The `read` waits for you to paste the catch-up key's secret (hidden) and press Enter; the shared key's file comes from step 2:
 
    ```sh
    sudo install -d -o 1000 -g 1000 -m 500 /srv/private-voip/secrets
-   sudo sh -c 'umask 077; cat > /srv/private-voip/secrets/twilio-api-key-secret'      # catch-up key secret
-   sudo sh -c 'umask 077; cat > /srv/private-voip/secrets/twilio-webhook-key-secret'  # shared key secret
+   sudo bash -c 'umask 077; IFS= read -rs s; printf "%s\n" "$s" > /srv/private-voip/secrets/twilio-api-key-secret'      # catch-up key secret
    sudo chown 1000:1000 /srv/private-voip/secrets/twilio-*
    sudo chmod 400 /srv/private-voip/secrets/twilio-*
+   # Must print DIFFERENT.
+   sudo cmp -s /srv/private-voip/secrets/twilio-api-key-secret /srv/private-voip/secrets/twilio-webhook-key-secret && echo SAME || echo DIFFERENT
    ```
+
+   To replace a secret later, write its file again the same way (as root) and restart the app in Coolify.
 
 4. **Coolify** environment variables:
 
