@@ -64,15 +64,20 @@ export const MESSAGES_SCRIPT = `"use strict";
     return number;
   }
 
+  /** Throws unless these files ({ contentType, size }) fit Twilio's MMS limits. */
+  function checkFiles(files) {
+    if (files.length > MAX_FILES) throw new Error("Attach at most " + MAX_FILES + " pictures.");
+    if (files.some((f) => !SENDABLE_TYPES.includes(f.contentType))) throw new Error("Only JPEG, PNG and GIF pictures can be sent.");
+    if (files.reduce((n, f) => n + f.size, 0) > MAX_FILES_BYTES) throw new Error("Pictures may be 5 MB in all.");
+  }
+
   /** Files are { contentType, data: Uint8Array }: JPEG, PNG or GIF, 10 at most, 5 MB in all. */
   async function send(api, to, body, files = []) {
     const number = normalizeNumber(to);
     if ([...body].length > MAX_BODY_CHARS || (files.length === 0 && body.trim() === "")) {
       throw new Error("The message must have 1 to " + MAX_BODY_CHARS + " characters, or a picture.");
     }
-    if (files.length > MAX_FILES) throw new Error("Attach at most " + MAX_FILES + " pictures.");
-    if (files.some((f) => !SENDABLE_TYPES.includes(f.contentType))) throw new Error("Only JPEG, PNG and GIF pictures can be sent.");
-    if (files.reduce((n, f) => n + f.data.length, 0) > MAX_FILES_BYTES) throw new Error("Pictures may be 5 MB in all.");
+    checkFiles(files.map((f) => ({ contentType: f.contentType, size: f.data.length })));
     const request = { to: number, body };
     if (files.length > 0) request.media = files.map((f) => ({ contentType: f.contentType, data: PrivateVoipKeys.b64url(f.data) }));
     return api.post("/api/messages/send", request);
@@ -145,9 +150,17 @@ export const MESSAGES_SCRIPT = `"use strict";
     }
   }
 
-  async function fileUrl(sid, n) {
+  /** Loads in progress, by id, so showing a conversation twice never opens a file twice. */
+  const loading = new Map();
+
+  function fileUrl(sid, n) {
     const id = sid + "|" + n;
-    if (fileUrls.has(id)) return fileUrls.get(id);
+    if (fileUrls.has(id)) return Promise.resolve(fileUrls.get(id));
+    if (!loading.has(id)) loading.set(id, openFile(sid, n, id).finally(() => loading.delete(id)));
+    return loading.get(id);
+  }
+
+  async function openFile(sid, n, id) {
     const file = await loadMedia(http, PrivateVoipKeys, key, state, sid, n);
     if (file === null) return null;
     // Another conversation opened while this file loaded: keep nothing of it.
@@ -270,8 +283,11 @@ export const MESSAGES_SCRIPT = `"use strict";
   $("send-form").addEventListener("submit", (event) => {
     event.preventDefault();
     act(async () => {
+      const picked = [...$("send-files").files];
+      // Checked by their sizes first, so a big selection is never read into memory.
+      checkFiles(picked.map((f) => ({ contentType: f.type, size: f.size })));
       const files = await Promise.all(
-        [...$("send-files").files].map(async (f) => ({ contentType: f.type, data: new Uint8Array(await f.arrayBuffer()) })),
+        picked.map(async (f) => ({ contentType: f.type, data: new Uint8Array(await f.arrayBuffer()) })),
       );
       const sent = await send(http, $("send-to").value, $("send-body").value, files);
       $("send-body").value = "";
