@@ -132,10 +132,13 @@ export const MESSAGES_SCRIPT = `"use strict";
   const fileUrls = new Map();
   const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
 
+  /** Files of the conversation on screen; a load that finishes for any other is dropped. */
+  let shownFiles = new Set();
+
   function keepFilesOf(texts) {
-    const keep = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
+    shownFiles = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
     for (const [id, entry] of fileUrls) {
-      if (!keep.has(id)) {
+      if (!shownFiles.has(id)) {
         URL.revokeObjectURL(entry.url);
         fileUrls.delete(id);
       }
@@ -147,6 +150,8 @@ export const MESSAGES_SCRIPT = `"use strict";
     if (fileUrls.has(id)) return fileUrls.get(id);
     const file = await loadMedia(http, PrivateVoipKeys, key, state, sid, n);
     if (file === null) return null;
+    // Another conversation opened while this file loaded: keep nothing of it.
+    if (!shownFiles.has(id)) return { stale: true };
     // Anything not shown inline becomes opaque bytes, so the browser never renders it.
     const type = showsInline(file.contentType) ? file.contentType : "application/octet-stream";
     const entry = {
@@ -163,6 +168,7 @@ export const MESSAGES_SCRIPT = `"use strict";
     slot.textContent = "Opening attachment " + (n + 1) + "…";
     item.append(slot);
     fileUrl(sid, n).then((file) => {
+      if (file?.stale) return;
       if (file === null) {
         slot.textContent = "Attachment " + (n + 1) + " isn't downloaded from Twilio yet; press Refresh later.";
       } else if (file.inline) {
