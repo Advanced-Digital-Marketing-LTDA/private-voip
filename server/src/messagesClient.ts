@@ -130,17 +130,30 @@ export const MESSAGES_SCRIPT = `"use strict";
   let open = null;
   let convos = [];
   /**
-   * Opened files of the conversation on screen as object URLs, by "<sid>|<n>", so a reload
-   * doesn't fetch them again. Opening another conversation revokes the rest, so decrypted
-   * files never pile up in memory.
+   * Opened files as object URLs, by "<sid>|<n>", oldest first. A file is fetched and opened
+   * only when its place in the thread scrolls near the screen; at most MAX_OPEN_FILES stay
+   * open, and opening another conversation revokes the rest, so decrypted files never pile
+   * up in memory.
    */
   const fileUrls = new Map();
+  const MAX_OPEN_FILES = 30;
+  /** The thread's attachment places, by id, so an evicted file can load again when seen. */
+  const slots = new Map();
+  const observer = new IntersectionObserver((seen) => {
+    for (const e of seen) {
+      if (!e.isIntersecting) continue;
+      observer.unobserve(e.target);
+      loadSlot(e.target);
+    }
+  }, { rootMargin: "400px 0px" });
   const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
 
   /** Files of the conversation on screen; a load that finishes for any other is dropped. */
   let shownFiles = new Set();
 
   function keepFilesOf(texts) {
+    observer.disconnect();
+    slots.clear();
     shownFiles = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
     for (const [id, entry] of fileUrls) {
       if (!shownFiles.has(id)) {
@@ -155,7 +168,13 @@ export const MESSAGES_SCRIPT = `"use strict";
 
   function fileUrl(sid, n) {
     const id = sid + "|" + n;
-    if (fileUrls.has(id)) return Promise.resolve(fileUrls.get(id));
+    if (fileUrls.has(id)) {
+      // Most recently used goes last, so eviction takes the file seen longest ago.
+      const entry = fileUrls.get(id);
+      fileUrls.delete(id);
+      fileUrls.set(id, entry);
+      return Promise.resolve(entry);
+    }
     if (!loading.has(id)) loading.set(id, openFile(sid, n, id).finally(() => loading.delete(id)));
     return loading.get(id);
   }
@@ -173,13 +192,35 @@ export const MESSAGES_SCRIPT = `"use strict";
       extension: Object.hasOwn(EXTENSIONS, file.contentType) ? EXTENSIONS[file.contentType] : "",
     };
     fileUrls.set(id, entry);
+    for (const [oldId, old] of fileUrls) {
+      if (fileUrls.size <= MAX_OPEN_FILES) break;
+      URL.revokeObjectURL(old.url);
+      fileUrls.delete(oldId);
+      const slot = slots.get(oldId);
+      if (slot !== undefined) waitForSight(slot);
+    }
     return entry;
+  }
+
+  /** Shows a place for the file; it loads once scrolled near the screen. */
+  function waitForSight(slot) {
+    slot.textContent = "Attachment " + (Number(slot.dataset.n) + 1) + " opens when you scroll to it.";
+    observer.observe(slot);
   }
 
   function showFile(item, sid, n) {
     const slot = document.createElement("p");
-    slot.textContent = "Opening attachment " + (n + 1) + "…";
+    slot.dataset.sid = sid;
+    slot.dataset.n = String(n);
     item.append(slot);
+    slots.set(sid + "|" + n, slot);
+    waitForSight(slot);
+  }
+
+  function loadSlot(slot) {
+    const sid = slot.dataset.sid;
+    const n = Number(slot.dataset.n);
+    slot.textContent = "Opening attachment " + (n + 1) + "…";
     fileUrl(sid, n).then((file) => {
       if (file?.stale) return;
       if (file === null) {
@@ -188,7 +229,6 @@ export const MESSAGES_SCRIPT = `"use strict";
         const img = document.createElement("img");
         img.src = file.url;
         img.alt = "Picture " + (n + 1);
-        img.loading = "lazy";
         img.style.maxWidth = "100%";
         slot.replaceChildren(img);
       } else {
