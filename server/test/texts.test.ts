@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { createHmac, webcrypto } from "node:crypto";
-import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
-import { createApp } from "../src/app.js";
-import { migrate } from "../src/migrate.js";
 import { open } from "../src/sealed.js";
 import { catchUp, messageAad, OVERLAP_MS, startCatchUp } from "../src/texts.js";
 import { expectedSignature, MAX_PAGES, type Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
+import { serveApp } from "./helpers/server.js";
 import { NO_TWILIO, TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
@@ -23,14 +21,7 @@ let accountPrivateKey: Buffer;
 const sid = (n: number, prefix = "SM") => `${prefix}${n.toString(16).padStart(32, "0")}`;
 
 before(async () => {
-  await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, { appOrigin: ORIGIN, rpID: "phone.example.com" }, TWILIO, NO_TWILIO);
-  server = createServer((req, res) => app.handle(req, res));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  base = `http://127.0.0.1:${address.port}`;
+  ({ server, base } = await serveApp(pool, NO_TWILIO));
 });
 
 after(async () => {

@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { after, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
-import { createApp, FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
+import { FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
 import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/auth.js";
-import { migrate } from "../src/migrate.js";
 import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
-import { NO_TWILIO, TWILIO } from "./helpers/twilio.js";
+import { serveApp } from "./helpers/server.js";
+import { NO_TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
 const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
@@ -25,14 +24,7 @@ let server: Server;
 let base: string;
 
 before(async () => {
-  await migrate(env("TEST_OWNER_URL"));
-  app = createApp(pool, RP, TWILIO, NO_TWILIO);
-  server = createServer((req, res) => app.handle(req, res));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  base = `http://127.0.0.1:${address.port}`;
+  ({ app, server, base } = await serveApp(pool, NO_TWILIO));
 });
 
 after(async () => {

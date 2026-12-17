@@ -1,20 +1,18 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomInt, webcrypto } from "node:crypto";
-import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import { runInNewContext } from "node:vm";
 import { after, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
-import { createApp, SESSION_COOKIE } from "../src/app.js";
-import { hashToken, newToken } from "../src/auth.js";
 import { deviceCode, MAX_PENDING_DEVICES, PROOF_TTL_MS } from "../src/devices.js";
 import { KEYS_SCRIPT } from "../src/keysClient.js";
-import { migrate } from "../src/migrate.js";
 import { open, seal, type Purpose } from "../src/sealed.js";
 import { env } from "./helpers/env.js";
-import { NO_TWILIO, TWILIO } from "./helpers/twilio.js";
+import { newToken } from "../src/auth.js";
+import { serveApp } from "./helpers/server.js";
+import { memoryStore, rejectsWith, signedInApi } from "./helpers/session.js";
+import { NO_TWILIO } from "./helpers/twilio.js";
 
-const ORIGIN = "https://phone.example.com";
 const pool = new pg.Pool({ connectionString: env("TEST_APP_URL"), max: 4 });
 const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
 let server: Server;
@@ -30,14 +28,7 @@ function pageKeys(): any {
 const K = pageKeys();
 
 before(async () => {
-  await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, { appOrigin: ORIGIN, rpID: "phone.example.com" }, TWILIO, NO_TWILIO);
-  server = createServer((req, res) => app.handle(req, res));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  base = `http://127.0.0.1:${address.port}`;
+  ({ server, base } = await serveApp(pool, NO_TWILIO));
 });
 
 after(async () => {
@@ -50,41 +41,12 @@ beforeEach(async () => {
   await admin.query("truncate app.passkeys, app.sessions, app.account_key, app.devices cascade");
 });
 
-class HttpFailure extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 /** A signed-in browser session, as the page script's API. */
-async function signedIn() {
-  const token = newToken();
-  const passkey = randomBytes(16).toString("base64url");
-  await admin.query("insert into app.passkeys (id, public_key, label) values ($1, '\\x00', 'test')", [passkey]);
-  await admin.query("insert into app.sessions (token_hash, passkey_id, expires_at) values ($1, $2, now() + interval '1 hour')", [
-    hashToken(token),
-    passkey,
-  ]);
-  async function call(method: string, path: string, body?: unknown) {
-    const headers: Record<string, string> = { cookie: `${SESSION_COOKIE}=${token}` };
-    if (method === "POST") Object.assign(headers, { origin: ORIGIN, "content-type": "application/json" });
-    const res = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) throw new HttpFailure(res.status, String(data.error));
-    return data;
-  }
-  return { get: (path: string) => call("GET", path), post: (path: string, body: unknown = {}) => call("POST", path, body) };
-}
+const signedIn = () => signedInApi(admin, base);
 
 type Api = Awaited<ReturnType<typeof signedIn>>;
 
-function memoryStore() {
-  let saved: unknown;
-  return { get: async () => saved, put: async (d: unknown) => void (saved = d) };
-}
 
 /** A browser on a fresh device: its own key store and session. */
 async function newDevice(label: string) {
@@ -102,8 +64,6 @@ async function setUpFirst() {
   return { ...first, ...(await first.load()), recoveryText: started.recoveryText as string };
 }
 
-const rejectsWith = (p: Promise<unknown>, status: number) =>
-  assert.rejects(p, (err: unknown) => err instanceof HttpFailure && err.status === status);
 
 /** A text the server has sealed to the account key, as slice 5 will. */
 function historyText(state: { accountPublicKey: string }, text = "meet at 7, door code 4411") {

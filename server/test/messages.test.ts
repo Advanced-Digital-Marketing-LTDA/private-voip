@@ -1,21 +1,18 @@
 import assert from "node:assert/strict";
-import { randomBytes, webcrypto } from "node:crypto";
-import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import { webcrypto } from "node:crypto";
+import type { Server } from "node:http";
 import { runInNewContext } from "node:vm";
 import { after, before, beforeEach, test } from "node:test";
 import pg from "pg";
-import { createApp, SESSION_COOKIE } from "../src/app.js";
-import { hashToken, newToken } from "../src/auth.js";
 import { KEYS_SCRIPT } from "../src/keysClient.js";
 import { MESSAGES_SCRIPT } from "../src/messagesClient.js";
-import { migrate } from "../src/migrate.js";
 import { PAGE_LIMIT, storeInbound } from "../src/texts.js";
 import type { Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
+import { serveApp } from "./helpers/server.js";
+import { HttpFailure, memoryStore, rejectsWith, signedInApi } from "./helpers/session.js";
 import { TWILIO } from "./helpers/twilio.js";
 
-const ORIGIN = "https://phone.example.com";
 const SEND_URL = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO.accountSid}/Messages.json`;
 const pool = new pg.Pool({ connectionString: env("TEST_APP_URL"), max: 4 });
 const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
@@ -50,14 +47,7 @@ const fakeTwilio: Fetch = async (url, init) => {
 const accepted = (n: number) => () => new Response(JSON.stringify({ sid: sid(n), status: "queued" }), { status: 201 });
 
 before(async () => {
-  await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, { appOrigin: ORIGIN, rpID: "phone.example.com" }, TWILIO, fakeTwilio);
-  server = createServer((req, res) => app.handle(req, res));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  base = `http://127.0.0.1:${address.port}`;
+  ({ server, base } = await serveApp(pool, fakeTwilio));
 });
 
 after(async () => {
@@ -72,38 +62,9 @@ beforeEach(async () => {
   twilioAnswer = accepted(0xabc);
 });
 
-class HttpFailure extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
-async function signedIn() {
-  const token = newToken();
-  const passkey = randomBytes(16).toString("base64url");
-  await admin.query("insert into app.passkeys (id, public_key, label) values ($1, '\\x00', 'test')", [passkey]);
-  await admin.query("insert into app.sessions (token_hash, passkey_id, expires_at) values ($1, $2, now() + interval '1 hour')", [
-    hashToken(token),
-    passkey,
-  ]);
-  async function call(method: string, path: string, body?: unknown) {
-    const headers: Record<string, string> = { cookie: `${SESSION_COOKIE}=${token}` };
-    if (method === "POST") Object.assign(headers, { origin: ORIGIN, "content-type": "application/json" });
-    const res = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) throw new HttpFailure(res.status, String(data.error));
-    return data;
-  }
-  return { get: (path: string) => call("GET", path), post: (path: string, body: unknown = {}) => call("POST", path, body) };
-}
+const signedIn = () => signedInApi(admin, base);
 
-function memoryStore() {
-  let saved: unknown;
-  return { get: async () => saved, put: async (d: unknown) => void (saved = d) };
-}
 
 async function newDevice(label: string) {
   const api = await signedIn();
@@ -130,8 +91,6 @@ async function twoApprovedDevices() {
 type Client = Awaited<ReturnType<typeof twoApprovedDevices>>["a"];
 const history = (c: Client) => M.loadHistory(c.api, K, c.key, c.state);
 
-const rejectsWith = (p: Promise<unknown>, status: number) =>
-  assert.rejects(p, (err: unknown) => err instanceof HttpFailure && err.status === status);
 
 const inbound = (n: number, from: string, body: string, at: string) =>
   storeInbound(pool, { sid: sid(n), from, to: TWILIO.phoneNumber, body, numMedia: 0 }, new Date(at), "webhook");

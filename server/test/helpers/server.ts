@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import type pg from "pg";
+import { createApp, type App } from "../../src/app.js";
+import { migrate } from "../../src/migrate.js";
+import type { Fetch } from "../../src/twilio.js";
+import { env } from "./env.js";
+import { TWILIO } from "./twilio.js";
+
+export const ORIGIN = "https://phone.example.com";
+export const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
+
+/** Brings the test database up to date and serves the app on a free local port. */
+export async function serveApp(pool: pg.Pool, twilioFetch: Fetch): Promise<{ app: App; server: Server; base: string }> {
+  await migrate(env("TEST_OWNER_URL"));
+  const app = createApp(pool, RP, TWILIO, twilioFetch);
+  const server = createServer((req, res) => app.handle(req, res));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  return { app, server, base: `http://127.0.0.1:${address.port}` };
+}
