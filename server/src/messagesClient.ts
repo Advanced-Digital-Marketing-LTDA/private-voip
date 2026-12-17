@@ -206,7 +206,7 @@ export const MESSAGES_SCRIPT = `"use strict";
     // view at once they all stay open, rather than evicting and reloading each other.
     for (const [oldId, old] of fileUrls) {
       if (fileUrls.size <= MAX_OPEN_FILES) break;
-      if (near.has(oldId)) continue;
+      if (near.has(oldId) || oldId === id) continue;
       URL.revokeObjectURL(old.url);
       fileUrls.delete(oldId);
       const slot = slots.get(oldId);
@@ -243,6 +243,11 @@ export const MESSAGES_SCRIPT = `"use strict";
     slot.textContent = "Opening attachment " + (n + 1) + "…";
     fileUrl(sid, n).then((file) => {
       if (file?.stale) return;
+      // Evicted before it could be shown: wait to be seen again rather than show a revoked link.
+      if (file !== null && !fileUrls.has(sid + "|" + n)) {
+        waitForSight(slot);
+        return;
+      }
       slot.dataset.state = "done";
       slot.setAttribute("aria-busy", "false");
       if (file === null) {
