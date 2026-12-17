@@ -70,8 +70,21 @@ export function homePage(label: string): string {
 <h3>Devices waiting for approval</h3>
 <ul id="pending-list"></ul>
 </div>
+</section>
+<section id="messages" hidden>
+<h2>Messages</h2>
+<p id="messages-status" role="status"></p>
+<button id="messages-refresh" type="button">Refresh</button>
+<ul id="convo-list"></ul>
+<h3 id="thread-title"></h3>
+<ol id="thread"></ol>
+<form id="send-form">
+<label>To <input id="send-to" type="tel" autocomplete="off" placeholder="+15551234567"></label>
+<label>Message <textarea id="send-body" rows="3"></textarea></label>
+<button id="send-go" type="submit">Send</button>
+</form>
 </section>`,
-    ["/auth.js", "/keys.js"],
+    ["/auth.js", "/keys.js", "/messages.js"],
   );
 }
 

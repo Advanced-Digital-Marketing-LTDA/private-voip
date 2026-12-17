@@ -219,7 +219,8 @@ export async function prove(db: pg.Pool, session: Session, input: Record<string,
   await db.query("update devices set last_seen_at = now() where id = $1", [id]);
 }
 
-async function requireApprovedDevice(db: pg.Pool, session: Session): Promise<string> {
+/** The session's device id, if that device is approved; a 403 DeviceError otherwise. */
+export async function requireApprovedDevice(db: pg.Pool, session: Session): Promise<string> {
   if (session.deviceId !== null) {
     const row = await db.query("select 1 from devices where id = $1 and wrapped_account_key is not null", [session.deviceId]);
     if (row.rowCount === 1) return session.deviceId;

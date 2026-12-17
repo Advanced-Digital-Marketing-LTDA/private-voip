@@ -1,5 +1,5 @@
-// Twilio, both ways: checking that a webhook really came from Twilio, and listing the
-// texts Twilio holds for the catch-up.
+// Twilio, both ways: checking that a webhook really came from Twilio, listing the
+// texts Twilio holds for the catch-up, and sending texts.
 //
 // Webhook signatures (Twilio "Sign webhooks with shared keys" and "Webhooks security",
 // both updated Nov 18, 2026): Twilio names the key and algorithm in
@@ -94,7 +94,10 @@ export interface ListedMessage {
   readonly dateSent: Date | null;
 }
 
-export type Fetch = (url: string, init: { headers: Record<string, string> }) => Promise<Response>;
+export type Fetch = (
+  url: string,
+  init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string },
+) => Promise<Response>;
 
 function listed(raw: unknown): ListedMessage | null {
   if (raw === null || typeof raw !== "object") return null;
@@ -127,7 +130,7 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
 export async function* listMessagesTo(config: TwilioConfig, since: Date, fetchFn: Fetch): AsyncGenerator<ListedMessage> {
   const listPath = `/2010-04-01/Accounts/${config.accountSid}/Messages.json?`;
   const query = new URLSearchParams({ To: config.phoneNumber, "DateSent>": day(since), PageSize: String(PAGE_SIZE) });
-  const credentials = Buffer.from(`${config.apiKeySid}:${config.apiKeySecret}`).toString("base64");
+  const credentials = basic(config);
   let path: string | null = listPath + query.toString();
   let pages = 0;
   while (path !== null) {
@@ -140,6 +143,48 @@ export async function* listMessagesTo(config: TwilioConfig, since: Date, fetchFn
     yield* page.messages;
     path = page.next;
   }
+}
+
+function basic(config: TwilioConfig): string {
+  return Buffer.from(`${config.apiKeySid}:${config.apiKeySecret}`).toString("base64");
+}
+
+/** Twilio didn't accept a text. Its code and message say why; they never hold the body. */
+export class SendError extends Error {
+  constructor(
+    readonly twilioStatus: number,
+    readonly code: number | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Sends one text from this app's number with the restricted API key, which needs the
+ * Messages create permission. Twilio answers 201 with the new message's SID; anything
+ * else is a SendError.
+ */
+export async function sendText(config: TwilioConfig, to: string, body: string, fetchFn: Fetch): Promise<string> {
+  const res = await fetchFn(`${API}/2010-04-01/Accounts/${config.accountSid}/Messages.json`, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${basic(config)}`,
+      accept: "application/json",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ From: config.phoneNumber, To: to, Body: body }).toString(),
+  });
+  const data = (await res.json().catch(() => ({}))) as { sid?: unknown; code?: unknown; message?: unknown };
+  if (res.status !== 201) {
+    const code = typeof data.code === "number" ? data.code : null;
+    const message = typeof data.message === "string" ? data.message : `Twilio answered ${res.status}`;
+    throw new SendError(res.status, code, message);
+  }
+  if (typeof data.sid !== "string" || !MESSAGE_SID.test(data.sid)) {
+    throw new SendError(res.status, null, "Twilio accepted the text but gave no message SID");
+  }
+  return data.sid;
 }
 
 async function fetchPage(fetchFn: Fetch, url: string, authorization: string): Promise<{ messages: ListedMessage[]; next: string | null }> {

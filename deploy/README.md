@@ -4,7 +4,7 @@ The phone app runs as one Coolify Docker Compose resource on the Contabo server:
 
 | Service | What |
 | --- | --- |
-| `app` | Node server (`server/`). Before it starts it runs the startup check below; for now it only answers `GET /healthz`. |
+| `app` | Node server (`server/`). Before it starts it runs the startup check below; it serves the web app (passkey sign-in, device keys, texts) and `GET /healthz`. |
 | `postgres` | Postgres 18.7 with the roles from `deploy/postgres/10-roles.sh`. Internal network only, no published port. |
 | `ntfy` | Private push server for the phone. It isn't on the encrypted volume, so it can send the unlock reminder while the volume is locked. It keeps messages in memory only (2 minutes); its disk holds only the user list. |
 | `volume-guard` | Exits with an error if the encrypted volume isn't mounted, so `postgres` never starts on the plain disk. |
@@ -183,3 +183,22 @@ The app won't start until steps 1 to 4 are done, so do them before merging. Step
    | `TWILIO_WEBHOOK_KEY_ID` | the shared key id (`webhooks_sharedkey_…`) |
 
 5. After the deploy: Twilio Console → the number → Messaging → **A message comes in** → Webhook, `https://APP_HOST/twilio/sms`, HTTP POST. If the number is in a Messaging Service (its texts show an `MG…` `messaging_service_sid`), keep it there (an A2P campaign works through the service) and set the service to use the number's webhook: Messaging → Services → the service → Integration → Incoming Messages → **Defer to sender's webhook**, or `curl -X POST https://messaging.twilio.com/v1/Services/MG_SID -u "$KEY:$SECRET" --data-urlencode UseInboundWebhookOnNumber=true`. That changes where every number in that service sends incoming texts, so list the service's numbers first. Texts holding a one-time code can fail with Twilio error 30038 (OTP Message Body Filtered) before they reach the app, even on a Full account; Twilio Support can allow them for the number. Then delete the Standard key from step 2 and run `unset KEY SECRET`. Text the number; `select twilio_sid, received_via from app.messages` should show one row. To check the catch-up, stop the `app` container, text the number, start it again: the text appears with `received_via` = `catch-up` and the log shows `catch_up_done`.
+
+## Reading and sending texts (PHONE-6)
+
+On an approved device, the home page shows **Messages**: your history, opened in the browser with the account key, grouped by the other person's number. Pick a conversation or type a number with its country code, write the text and press **Send**. The app sends it through Twilio from `TWILIO_PHONE_NUMBER`. Once Twilio accepts it, the app seals the sent copy to the account key and stores only that, so it shows on every approved device. A pending device, or a session with no device, can neither read history nor send.
+
+Nothing changes in Coolify: no new variables, secret files or domains; the deploy adds one schema change to this app's own database.
+
+Before merging, give the catch-up key (PHONE-5 step 1) the permission to send. Console: the key → Permissions → Messaging → Messages, tick **create** as well as **list** and **read**. Or with the Auth Token:
+
+```sh
+read -rsp 'Auth Token: ' AT; echo
+curl -s -X POST "https://iam.twilio.com/v1/Keys/SK_SID" -u "AC_SID:$AT" \
+  --data-urlencode 'Policy={"allow":["/twilio/messaging/messages/list","/twilio/messaging/messages/read","/twilio/messaging/messages/create"]}'
+unset AT
+```
+
+The answer's `policy` must list exactly those three. Without **create**, Send shows Twilio's refusal and nothing is stored. Texts to US numbers also need the number's A2P 10DLC campaign (the Messaging Service from PHONE-5 step 5) to be approved; Twilio's error code says if it isn't.
+
+After the deploy, send a text from the web app: `select direction, received_via from app.messages order by arrived_at desc limit 1` shows `outbound | sent`, and the text appears on your other approved devices after **Refresh**.
