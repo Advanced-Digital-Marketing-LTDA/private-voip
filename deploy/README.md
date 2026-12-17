@@ -236,3 +236,27 @@ After the deploy:
    curl -s "https://api.twilio.com/2010-04-01/Accounts/AC_SID/Messages/MM_SID/Media.json" -u "AC_SID:$AT"
    unset AT
    ```
+
+## Notifications (PHONE-8)
+
+Approved browsers can get a Web Push notification when a text comes in, and when a call comes in once calls reach the server (PHONE-9). The push says only **New text** or **Incoming call**. It never carries a sender, a number or any words of the text. The payload is `{"kind":"text"}` or `{"kind":"call"}`, encrypted for the browser (RFC 8291). The push service (Google, Mozilla, Apple or Microsoft, depending on the browser) still sees when a push is sent and its size. Opening the notification opens the app, which reads the sealed history as before.
+
+The app signs each push with its own VAPID key (RFC 8292), a P-256 key kept on the encrypted volume. The app won't start until the key file exists, so create it before merging, with the volume open:
+
+```sh
+sudo bash -c 'umask 077; openssl ecparam -name prime256v1 -genkey -noout -out /srv/private-voip/secrets/vapid-private-key'
+sudo chown 1000:1000 /srv/private-voip/secrets/vapid-private-key
+sudo chmod 400 /srv/private-voip/secrets/vapid-private-key
+```
+
+Nothing changes in Coolify: no new variables or domains. The deploy adds one table to this app's own database. The app posts pushes only to the push services' own hosts (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`), never to another address a browser hands it.
+
+Notifications belong to the device, not the session: signing out doesn't stop them. **Turn off notifications** first, or remove the device.
+
+Replacing the key turns off every browser's notifications until each one turns them on again.
+
+After the deploy, on each approved device or browser:
+
+1. Open the app. Under **Notifications**, press **Turn on notifications** and allow them when the browser asks. On iPhone and iPad, add the app to the Home Screen first and open it from there; Safari only allows notifications that way.
+2. Text the number. The device shows **New text** with nothing else; `select count(*) from app.push_subscriptions` counts one row per device with notifications on.
+3. **Turn off notifications** removes that device's row. Removing a device removes its row too. A browser that drops its subscription is removed the next time a push gets a 404 or 410 from its push service.

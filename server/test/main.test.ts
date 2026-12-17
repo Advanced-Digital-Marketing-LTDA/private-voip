@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -35,6 +36,10 @@ async function freePort(): Promise<number> {
 const secrets = mkdtempSync(join(tmpdir(), "voip-secrets-"));
 writeFileSync(join(secrets, "api"), `${TWILIO.apiKeySecret}\n`);
 writeFileSync(join(secrets, "webhook"), `${TWILIO.webhookKeySecret}\n`);
+writeFileSync(
+  join(secrets, "vapid"),
+  generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" }),
+);
 
 async function startApp(port: number): Promise<ChildProcess> {
   const child = spawn(process.execPath, [mainPath], {
@@ -49,6 +54,7 @@ async function startApp(port: number): Promise<ChildProcess> {
       TWILIO_API_KEY_SECRET_FILE: join(secrets, "api"),
       TWILIO_WEBHOOK_KEY_ID: TWILIO.webhookKeyId,
       TWILIO_WEBHOOK_KEY_SECRET_FILE: join(secrets, "webhook"),
+      VAPID_PRIVATE_KEY_FILE: join(secrets, "vapid"),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });

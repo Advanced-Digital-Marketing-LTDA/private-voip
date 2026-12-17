@@ -14,6 +14,8 @@ function page(name: string, title: string, body: string, scripts: readonly strin
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<!-- Added to the Home Screen, it opens as an app; iOS and iPadOS 16.4 to 18 allow notifications only then. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>${escapeHtml(title)}</title>
 ${scripts.map((src) => `<script src="${src}" defer></script>`).join("\n")}
 </head>
@@ -84,8 +86,14 @@ export function homePage(label: string): string {
 <label>Pictures (up to 10 JPEG, PNG or GIF, 5 MB in all) <input id="send-files" type="file" accept="image/jpeg,image/png,image/gif" multiple></label>
 <button id="send-go" type="submit">Send</button>
 </form>
+</section>
+<section id="notifications" hidden>
+<h2>Notifications</h2>
+<p id="push-status" role="status"></p>
+<button id="push-on" type="button" hidden>Turn on notifications</button>
+<button id="push-off" type="button" hidden>Turn off notifications</button>
 </section>`,
-    ["/auth.js", "/keys.js", "/messages.js"],
+    ["/auth.js", "/keys.js", "/messages.js", "/push.js"],
   );
 }
 
