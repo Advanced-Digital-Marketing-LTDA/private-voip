@@ -75,7 +75,7 @@ export interface TwilioConfig {
   readonly accountSid: string;
   /** The one number this app serves, in E.164 form such as +14632989623. */
   readonly phoneNumber: string;
-  /** A restricted API key that may read Messages; used by the catch-up. */
+  /** A restricted API key that may list and read Messages; used by the catch-up. */
   readonly apiKeySid: string;
   readonly apiKeySecret: string;
   /** The webhook shared key Twilio signs this app's webhooks with (HMAC_SHA256). */
