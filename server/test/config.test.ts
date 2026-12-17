@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig } from "../src/config.js";
+import { generateKeyPairSync } from "node:crypto";
+import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig, loadVapidPem } from "../src/config.js";
+import { vapidKeyFromPem } from "../src/push.js";
 
 const ok = {
   PORT: "3000",
@@ -101,4 +103,17 @@ test("refuses a secret file that is empty or holds more than one word", () => {
     const read = (path: string) => (path === "/run/secrets/voip/webhook" ? text : readFile(path));
     assert.throws(() => loadTwilioConfig(twilioEnv, read), ConfigError, JSON.stringify(text));
   }
+});
+
+test("reads the VAPID key from its file, as openssl writes it, and refuses a missing or non-PEM file", () => {
+  const pem = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" }).toString();
+  const env = { VAPID_PRIVATE_KEY_FILE: "/run/secrets/voip/vapid-private-key" };
+  const read = (path: string) => {
+    assert.equal(path, env.VAPID_PRIVATE_KEY_FILE);
+    return pem;
+  };
+  assert.equal(vapidKeyFromPem(loadVapidPem(env, read)).publicKey.length, 65);
+  assert.throws(() => loadVapidPem({}, read), ConfigError);
+  assert.throws(() => loadVapidPem(env, () => { throw new Error("ENOENT"); }), /can't read/);
+  assert.throws(() => loadVapidPem(env, () => "a1b2c3\n"), /PEM private key/);
 });

@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import pg from "pg";
 import { createApp } from "./app.js";
-import { loadConfig, loadTwilioConfig } from "./config.js";
+import { loadConfig, loadTwilioConfig, loadVapidPem } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
 import { mediaHost } from "./mediaHost.js";
+import { pusher, vapidKeyFromPem } from "./push.js";
 import { startCatchUp } from "./texts.js";
 
 const config = loadConfig(process.env);
 const twilio = loadTwilioConfig(process.env, (path) => readFileSync(path, "utf8"));
+const vapid = vapidKeyFromPem(loadVapidPem(process.env, (path) => readFileSync(path, "utf8")));
 
 const problems = await findUnsafeDatabaseUser(config.databaseUrl);
 if (problems.length > 0) {
@@ -28,7 +30,9 @@ pool.on("error", (err) => {
 
 // Files being sent as MMS, held in memory until Twilio has fetched them.
 const host = mediaHost();
-const app = createApp(pool, config, twilio, fetch, host);
+// Web Push to subscribed browsers, with no content: only "a text" or "a call" came in.
+const push = pusher(pool, vapid, config.appOrigin, fetch);
+const app = createApp(pool, config, twilio, fetch, host, push);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {
@@ -37,7 +41,7 @@ server.listen(config.port, () => {
 
 // Texts that arrived while the app was down, and media still on Twilio: now, and every
 // few minutes after.
-const catchUp = startCatchUp(pool, twilio, host, fetch);
+const catchUp = startCatchUp(pool, twilio, host, fetch, push);
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {

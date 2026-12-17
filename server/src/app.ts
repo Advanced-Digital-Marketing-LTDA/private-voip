@@ -18,6 +18,8 @@ import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
 import { TOKEN, type MediaHost } from "./mediaHost.js";
+import { deleteSubscriptions, parseSubscription, saveSubscription, SubscriptionError, type Pusher } from "./push.js";
+import { PUSH_SCRIPT, SERVICE_WORKER_SCRIPT } from "./pushClient.js";
 import {
   E164,
   listSealed,
@@ -180,8 +182,11 @@ function outboundFiles(media: unknown): OutboundFile[] {
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
-/** `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio fetches them. */
-export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch, host: MediaHost): App {
+/**
+ * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
+ * fetches them; `push` tells subscribed browsers that something arrived.
+ */
+export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch, host: MediaHost, push: Pusher): App {
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
       "set-cookie": [cookie(SESSION_COOKIE, sessionToken, SESSION_TTL_MS), cookie(FLOW_COOKIE, "", 0)],
@@ -386,6 +391,56 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
     ),
     { method: "GET", path: "/", access: "session", handle: async ({ res, session }) => html(res, homePage(session?.label ?? "")) },
     {
+      // The service worker that shows pushes. Public: browsers refetch it in the background,
+      // when the session may have ended; it holds no data.
+      method: "GET",
+      path: "/sw.js",
+      access: "public",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", SERVICE_WORKER_SCRIPT),
+    },
+    {
+      method: "GET",
+      path: "/push.js",
+      access: "session",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", PUSH_SCRIPT),
+    },
+    {
+      method: "GET",
+      path: "/api/push/key",
+      access: "session",
+      async handle({ res, session }) {
+        await requireApprovedDevice(db, session!);
+        json(res, 200, { publicKey: push.publicKey });
+      },
+    },
+    {
+      // A PushSubscription's JSON; replaces this device's earlier one.
+      method: "POST",
+      path: "/api/push/subscribe",
+      access: "session",
+      async handle({ res, session, body }) {
+        const device = await requireApprovedDevice(db, session!);
+        let sub;
+        try {
+          sub = parseSubscription(await body());
+        } catch (err) {
+          if (err instanceof SubscriptionError) throw new HttpError(400, err.message);
+          throw err;
+        }
+        await saveSubscription(db, device, sub);
+        json(res, 200, { ok: true });
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/push/unsubscribe",
+      access: "session",
+      async handle({ res, session }) {
+        await deleteSubscriptions(db, await requireApprovedDevice(db, session!));
+        json(res, 200, { ok: true });
+      },
+    },
+    {
       // Twilio's "A message comes in" webhook for this app's number.
       method: "POST",
       path: "/twilio/sms",
@@ -433,6 +488,8 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
           }
         }
         send(res, 200, "text/xml", EMPTY_TWIML);
+        // After Twilio has its answer: a slow push service never delays the webhook.
+        if (result === "stored") void push.notify("text");
       },
     },
   ];

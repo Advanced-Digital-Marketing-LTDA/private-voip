@@ -84,8 +84,14 @@ export function homePage(label: string): string {
 <label>Pictures (up to 10 JPEG, PNG or GIF, 5 MB in all) <input id="send-files" type="file" accept="image/jpeg,image/png,image/gif" multiple></label>
 <button id="send-go" type="submit">Send</button>
 </form>
+</section>
+<section id="notifications" hidden>
+<h2>Notifications</h2>
+<p id="push-status" role="status"></p>
+<button id="push-on" type="button" hidden>Turn on notifications</button>
+<button id="push-off" type="button" hidden>Turn off notifications</button>
 </section>`,
-    ["/auth.js", "/keys.js", "/messages.js"],
+    ["/auth.js", "/keys.js", "/messages.js", "/push.js"],
   );
 }
 

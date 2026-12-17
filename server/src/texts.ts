@@ -9,6 +9,7 @@
 import type pg from "pg";
 import type { TwilioConfig } from "./config.js";
 import type { MediaHost } from "./mediaHost.js";
+import type { Pusher } from "./push.js";
 import { seal } from "./sealed.js";
 import { deleteMedia, fetchMedia, listMedia, listMessagesTo, messageStatus, sendText, type Fetch } from "./twilio.js";
 
@@ -279,9 +280,16 @@ export async function catchUp(
 
 /**
  * Runs the catch-up, then the media sync, now and every few minutes; a run never starts
- * while one is going.
+ * while one is going. A run that stores texts sends one "text" push.
  */
-export function startCatchUp(db: pg.Pool, config: TwilioConfig, host: MediaHost, fetchFn: Fetch, everyMs = CATCH_UP_EVERY_MS): { stop(): void } {
+export function startCatchUp(
+  db: pg.Pool,
+  config: TwilioConfig,
+  host: MediaHost,
+  fetchFn: Fetch,
+  push: Pick<Pusher, "notify">,
+  everyMs = CATCH_UP_EVERY_MS,
+): { stop(): void } {
   let running = false;
   const run = async (): Promise<void> => {
     if (running) return;
@@ -289,6 +297,7 @@ export function startCatchUp(db: pg.Pool, config: TwilioConfig, host: MediaHost,
     try {
       const { checked, stored } = await catchUp(db, config, fetchFn);
       console.log(JSON.stringify({ event: "catch_up_done", checked, stored }));
+      if (stored > 0) void push.notify("text");
     } catch (err) {
       console.error(JSON.stringify({ event: "catch_up_failed", message: err instanceof Error ? err.message : String(err) }));
     }

@@ -8,6 +8,7 @@ import { open } from "../src/sealed.js";
 import { catchUp, mediaAad, messageAad, OVERLAP_MS, startCatchUp, syncMedia } from "../src/texts.js";
 import { expectedSignature, MAX_MEDIA_BYTES, MAX_PAGES, type Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
+import { recordPushes } from "./helpers/push.js";
 import { serveApp } from "./helpers/server.js";
 import { NO_TWILIO, TWILIO, twilioMedia, type FakeFile } from "./helpers/twilio.js";
 
@@ -20,11 +21,13 @@ let base: string;
 let accountPrivateKey: Buffer;
 /** What the app's own Twilio calls (media during a webhook) reach; set per test. */
 let appTwilio: Fetch = NO_TWILIO;
+/** The pushes the app was asked to send. */
+const pushes = recordPushes();
 
 const sid = (n: number, prefix = "SM") => `${prefix}${n.toString(16).padStart(32, "0")}`;
 
 before(async () => {
-  ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init)));
+  ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init), mediaHost(), pushes));
 });
 
 after(async () => {
@@ -49,6 +52,7 @@ beforeEach(async () => {
   await admin.query("update app.inbound_sync set started_at = '2026-01-01T00:00:00Z', synced_through = now()");
   await setAccountKey();
   appTwilio = NO_TWILIO;
+  pushes.kinds.length = 0;
 });
 
 afterEach(() => mock.restoreAll());
@@ -614,7 +618,7 @@ test("the scheduled catch-up runs at once and never starts a run while one is st
     return new Response(JSON.stringify({ messages: [], next_page_uri: null }), { status: 200 });
   };
   mock.method(console, "log", () => {});
-  const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fetchFn, 20);
+  const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fetchFn, recordPushes(), 20);
   try {
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(calls, 1);
@@ -628,4 +632,29 @@ test("the scheduled catch-up runs at once and never starts a run while one is st
   const stopped = calls;
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(calls - stopped <= 1, "runs kept starting after stop");
+});
+
+test("a newly stored text pushes once; a replay, a forged webhook or a text that can't be stored pushes nothing", async () => {
+  assert.equal((await postText(textParams())).status, 200);
+  assert.deepEqual(pushes.kinds, ["text"]);
+  assert.equal((await postText(textParams())).status, 200);
+  assert.equal((await postText(textParams({ MessageSid: sid(2) }), { secret: "wrong" })).status, 403);
+  await admin.query("truncate app.account_key cascade");
+  mock.method(console, "error", () => {});
+  assert.equal((await postText(textParams({ MessageSid: sid(3) }))).status, 503);
+  assert.deepEqual(pushes.kinds, ["text"]);
+});
+
+test("a scheduled catch-up that stores texts pushes once, and one that stores none pushes nothing", async () => {
+  mock.method(console, "log", () => {});
+  mock.method(console, "error", () => {});
+  const run = async (messages: ReturnType<typeof twilioMessage>[]) => {
+    const recorded = recordPushes();
+    const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fakeTwilioList([{ messages }]).fetch, recorded, 60_000);
+    await new Promise((r) => setTimeout(r, 300));
+    scheduled.stop();
+    return recorded.kinds;
+  };
+  assert.deepEqual(await run([twilioMessage({ sid: sid(1) }), twilioMessage({ sid: sid(2) })]), ["text"]);
+  assert.deepEqual(await run([twilioMessage({ sid: sid(1) })]), []);
 });
