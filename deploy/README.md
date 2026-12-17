@@ -123,7 +123,16 @@ Texts to the number reach `POST /twilio/sms`. The app checks Twilio's signature 
 
 The app won't start until steps 1 to 4 are done, so do them before merging. Steps 1 and 2 add new Twilio keys and a rule that covers only URLs under `https://APP_HOST/twilio/`; nothing else on the account changes.
 
-1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once.
+1. **Catch-up key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, region **United States** (restricted keys exist only there) → type **Restricted**, name `private-voip catch-up`. Under Permissions → Messaging → Messages, tick only **list** and **read**: the catch-up lists messages, which **read** alone doesn't allow. Keep its SID (`SK…`) and secret; the secret is shown only once. Permissions → **Comms** → Messages is a different product and doesn't work. To see or set what Twilio stores for the key (it needs the Auth Token, from the Console home page):
+
+   ```sh
+   read -rsp 'Auth Token: ' AT; echo
+   curl -s -X POST "https://iam.twilio.com/v1/Keys/SK_SID" -u "AC_SID:$AT" \
+     --data-urlencode 'Policy={"allow":["/twilio/messaging/messages/list","/twilio/messaging/messages/read"]}'
+   unset AT
+   ```
+
+   The answer's `policy` must list exactly those two.
 2. **Webhook shared key, setting and rule** (Twilio's webhook configuration API; there is no Console page for it). On the server, as root, with a Standard API key in `KEY` and `SECRET` (Console → API keys & auth tokens; delete it once this step is done). The open encrypted volume and `/srv/private-voip/secrets` from step 3's first line must exist. The shared key's secret goes straight into its file and is never shown:
 
    ```sh
