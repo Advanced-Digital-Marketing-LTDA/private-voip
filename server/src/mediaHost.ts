@@ -12,6 +12,7 @@ interface Held {
   readonly contentType: string;
   readonly data: Buffer;
   readonly expiresAt: number;
+  readonly timer: { clear(): void };
   messageSid: string | null;
 }
 
@@ -28,10 +29,20 @@ export interface MediaHost {
   release(messageSid: string): void;
 }
 
-export function mediaHost(now: () => number = Date.now): MediaHost {
+/** Runs `drop` once `ms` have passed, without keeping the process alive for it. */
+export type Schedule = (drop: () => void, ms: number) => { clear(): void };
+
+const timeout: Schedule = (drop, ms) => {
+  const t = setTimeout(drop, ms);
+  t.unref();
+  return { clear: () => clearTimeout(t) };
+};
+
+export function mediaHost(now: () => number = Date.now, schedule: Schedule = timeout): MediaHost {
   const held = new Map<string, Held>();
   // Not zeroed: a response to Twilio may still be writing the same buffer.
   const forget = (token: string): void => {
+    held.get(token)?.timer.clear();
     held.delete(token);
   };
   const sweep = (): void => {
@@ -42,7 +53,9 @@ export function mediaHost(now: () => number = Date.now): MediaHost {
       sweep();
       return files.map(({ contentType, data }) => {
         const token = randomBytes(32).toString("base64url");
-        held.set(token, { contentType, data, expiresAt: now() + LINK_TTL_MS, messageSid: null });
+        // Each file goes at its expiry on its own, even if nothing else happens here again.
+        const timer = schedule(() => forget(token), LINK_TTL_MS);
+        held.set(token, { contentType, data, expiresAt: now() + LINK_TTL_MS, timer, messageSid: null });
         return token;
       });
     },

@@ -333,6 +333,27 @@ test("a link to a file being sent works for 15 minutes at most", () => {
   assert.equal(held.get(token!), undefined);
 });
 
+test("a held file is dropped at its expiry even if nothing else reaches the host", () => {
+  const timers: { drop: () => void; ms: number; cleared: boolean }[] = [];
+  const held = mediaHost(Date.now, (drop, ms) => {
+    const t = { drop, ms, cleared: false };
+    timers.push(t);
+    return { clear: () => (t.cleared = true) };
+  });
+  const [kept, dropped] = held.add([
+    { contentType: "image/png", data: Buffer.from("a") },
+    { contentType: "image/png", data: Buffer.from("b") },
+  ]);
+  assert.deepEqual(timers.map((t) => t.ms), [LINK_TTL_MS, LINK_TTL_MS]);
+  // A file released early clears its own timer.
+  held.attach([kept!], sid(1));
+  held.release(sid(1));
+  assert.equal(timers[0]!.cleared, true);
+  // The other one's timer fires on its own: the clock here never reaches the expiry.
+  timers[1]!.drop();
+  assert.equal(held.get(dropped!), undefined);
+});
+
 test("files that break Twilio's MMS limits are refused before Twilio, in the page and on the server", async () => {
   const { a } = await twoApprovedDevices();
   const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
