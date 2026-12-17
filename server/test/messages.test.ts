@@ -94,12 +94,14 @@ const history = (c: Client) => M.loadHistory(c.api, K, c.key, c.state);
 
 const inbound = (n: number, from: string, body: string, at: string) =>
   storeInbound(pool, { sid: sid(n), from, to: TWILIO.phoneNumber, body, numMedia: 0 }, new Date(at), "webhook");
+/** A time this many hours before now, so a text sent now is always the newest. */
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 
 test("a text sent from one device goes out through Twilio, is stored only sealed, and shows on both devices", async () => {
   const { a, b } = await twoApprovedDevices();
   const them = "+15551234567";
-  await inbound(1, them, "are you coming tonight?", "2026-12-17T10:00:00Z");
-  await inbound(2, "+447700900123", "parcel at the door", "2026-12-17T09:00:00Z");
+  await inbound(1, them, "are you coming tonight?", hoursAgo(1));
+  await inbound(2, "+447700900123", "parcel at the door", hoursAgo(2));
 
   twilioAnswer = accepted(0x99);
   const body = "yes, there at 8 ✅";
@@ -138,7 +140,7 @@ test("a text sent from one device goes out through Twilio, is stored only sealed
 
 test("only an approved device reads history or sends; nothing reaches Twilio otherwise", async () => {
   const { a } = await twoApprovedDevices();
-  await inbound(1, "+15551234567", "hi", "2026-12-17T10:00:00Z");
+  await inbound(1, "+15551234567", "hi", hoursAgo(1));
   const pending = await newDevice("Stranger C");
   assert.equal(pending.state.device.status, "pending");
   const noDevice = await signedIn();
