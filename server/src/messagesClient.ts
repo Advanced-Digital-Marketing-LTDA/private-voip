@@ -124,8 +124,23 @@ export const MESSAGES_SCRIPT = `"use strict";
   let state = null;
   let open = null;
   let convos = [];
-  /** Opened files as object URLs, by "<sid>|<n>", so a reload doesn't fetch them again. */
+  /**
+   * Opened files of the conversation on screen as object URLs, by "<sid>|<n>", so a reload
+   * doesn't fetch them again. Opening another conversation revokes the rest, so decrypted
+   * files never pile up in memory.
+   */
   const fileUrls = new Map();
+  const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
+
+  function keepFilesOf(texts) {
+    const keep = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
+    for (const [id, entry] of fileUrls) {
+      if (!keep.has(id)) {
+        URL.revokeObjectURL(entry.url);
+        fileUrls.delete(id);
+      }
+    }
+  }
 
   async function fileUrl(sid, n) {
     const id = sid + "|" + n;
@@ -134,7 +149,11 @@ export const MESSAGES_SCRIPT = `"use strict";
     if (file === null) return null;
     // Anything not shown inline becomes opaque bytes, so the browser never renders it.
     const type = showsInline(file.contentType) ? file.contentType : "application/octet-stream";
-    const entry = { url: URL.createObjectURL(new Blob([file.data], { type })), inline: type !== "application/octet-stream" };
+    const entry = {
+      url: URL.createObjectURL(new Blob([file.data], { type })),
+      inline: type !== "application/octet-stream",
+      extension: Object.hasOwn(EXTENSIONS, file.contentType) ? EXTENSIONS[file.contentType] : "",
+    };
     fileUrls.set(id, entry);
     return entry;
   }
@@ -150,12 +169,13 @@ export const MESSAGES_SCRIPT = `"use strict";
         const img = document.createElement("img");
         img.src = file.url;
         img.alt = "Picture " + (n + 1);
+        img.loading = "lazy";
         img.style.maxWidth = "100%";
         slot.replaceChildren(img);
       } else {
         const link = document.createElement("a");
         link.href = file.url;
-        link.download = "attachment-" + (n + 1);
+        link.download = "attachment-" + (n + 1) + file.extension;
         link.textContent = "Download attachment " + (n + 1);
         slot.replaceChildren(link);
       }
@@ -168,6 +188,7 @@ export const MESSAGES_SCRIPT = `"use strict";
     open = number;
     $("send-to").value = number;
     const convo = convos.find((c) => c.number === number);
+    keepFilesOf(convo?.texts ?? []);
     const thread = $("thread");
     thread.replaceChildren();
     const title = $("thread-title");
