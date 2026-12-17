@@ -181,6 +181,14 @@ test("an approved device subscribes, replaces its subscription, and unsubscribes
   assert.deepEqual(await stored(), []);
 });
 
+test("subscribes racing from one device leave exactly one subscription and never fail", async () => {
+  const { api, id } = await deviceSession();
+  await Promise.all(Array.from({ length: 8 }, (_, i) => api.post("/api/push/subscribe", subscriptionJson(`${FCM}/race${i}`))));
+  const rows = await stored();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.device_id, id);
+});
+
 test("a pending device or a session with no device can't subscribe or read the key, and nothing is stored", async () => {
   const pending = await deviceSession(false);
   await rejectsWith(pending.api.post("/api/push/subscribe", subscriptionJson()), 403);

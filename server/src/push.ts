@@ -45,7 +45,7 @@ export const MAX_ENDPOINT_CHARS = 2048;
  * The push services browsers use. Endpoints come from browsers, so the app only ever
  * posts to these hosts, never to an address of someone else's choosing.
  */
-const PUSH_HOSTS: readonly string[] = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"];
+const PUSH_HOSTS: ReadonlySet<string> = new Set(["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"]);
 const PUSH_HOST_SUFFIXES: readonly string[] = [".notify.windows.com"];
 
 export function isPushEndpoint(value: string): boolean {
@@ -57,7 +57,7 @@ export function isPushEndpoint(value: string): boolean {
     return false;
   }
   if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return false;
-  return PUSH_HOSTS.includes(url.hostname) || PUSH_HOST_SUFFIXES.some((s) => url.hostname.endsWith(s));
+  return PUSH_HOSTS.has(url.hostname) || PUSH_HOST_SUFFIXES.some((s) => url.hostname.endsWith(s));
 }
 
 /** The app's VAPID key pair; browsers only accept pushes signed with it. */
@@ -156,6 +156,8 @@ export async function saveSubscription(db: pg.Pool, deviceId: string, sub: Subsc
   const client = await db.connect();
   try {
     await client.query("begin");
+    // Two subscribes from one device at once take turns, so the second replaces the first.
+    await client.query("select 1 from app.devices where id = $1 for update", [deviceId]);
     await client.query("delete from app.push_subscriptions where device_id = $1 and endpoint <> $2", [deviceId, sub.endpoint]);
     await client.query(
       `insert into app.push_subscriptions (endpoint, p256dh, auth, device_id) values ($1, $2, $3, $4)
@@ -218,12 +220,14 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, fetchFn: Pus
           "select endpoint, p256dh, auth from app.push_subscriptions",
         );
         const results = await Promise.allSettled(rows.rows.map((sub) => sendOne(sub, kind)));
+        let failed = 0;
         for (const r of results) {
           if (r.status === "rejected") {
+            failed++;
             console.error(JSON.stringify({ event: "push_failed", kind, message: r.reason instanceof Error ? r.reason.message : String(r.reason) }));
           }
         }
-        console.log(JSON.stringify({ event: "push_sent", kind, browsers: rows.rows.length }));
+        console.log(JSON.stringify({ event: "push_done", kind, browsers: rows.rows.length, failed }));
       } catch (err) {
         console.error(JSON.stringify({ event: "push_failed", kind, message: err instanceof Error ? err.message : String(err) }));
       }

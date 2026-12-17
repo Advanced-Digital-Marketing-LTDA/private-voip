@@ -251,6 +251,8 @@ sudo chmod 400 /srv/private-voip/secrets/vapid-private-key
 
 Nothing changes in Coolify: no new variables or domains. The deploy adds one table to this app's own database. The app posts pushes only to the push services' own hosts (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`), never to another address a browser hands it.
 
+Notifications belong to the device, not the session: signing out doesn't stop them. **Turn off notifications** first, or remove the device.
+
 Replacing the key turns off every browser's notifications until each one turns them on again.
 
 After the deploy, on each approved device or browser:
