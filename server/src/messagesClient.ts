@@ -130,17 +130,38 @@ export const MESSAGES_SCRIPT = `"use strict";
   let open = null;
   let convos = [];
   /**
-   * Opened files of the conversation on screen as object URLs, by "<sid>|<n>", so a reload
-   * doesn't fetch them again. Opening another conversation revokes the rest, so decrypted
-   * files never pile up in memory.
+   * Opened files as object URLs, by "<sid>|<n>", oldest first. A file is fetched and opened
+   * only when its place in the thread scrolls near the screen; at most MAX_OPEN_FILES stay
+   * open, and opening another conversation revokes the rest, so decrypted files never pile
+   * up in memory.
    */
   const fileUrls = new Map();
+  const MAX_OPEN_FILES = 30;
+  /** The thread's attachment places, by id, so an evicted file can load again when seen. */
+  const slots = new Map();
+  /** Ids of the places near the screen now; their files are never evicted. */
+  const near = new Set();
+  const observer = new IntersectionObserver((seen) => {
+    for (const e of seen) {
+      const id = e.target.dataset.sid + "|" + e.target.dataset.n;
+      if (!e.isIntersecting) {
+        near.delete(id);
+        continue;
+      }
+      near.add(id);
+      if (e.target.dataset.state === "waiting") loadSlot(e.target);
+      else if (fileUrls.has(id)) touch(id);
+    }
+  }, { rootMargin: "400px 0px" });
   const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/vcard": ".vcf" };
 
   /** Files of the conversation on screen; a load that finishes for any other is dropped. */
   let shownFiles = new Set();
 
   function keepFilesOf(texts) {
+    observer.disconnect();
+    slots.clear();
+    near.clear();
     shownFiles = new Set(texts.flatMap((t) => Array.from({ length: t.numMedia }, (_, n) => t.sid + "|" + n)));
     for (const [id, entry] of fileUrls) {
       if (!shownFiles.has(id)) {
@@ -150,12 +171,20 @@ export const MESSAGES_SCRIPT = `"use strict";
     }
   }
 
+  /** Marks an open file as just seen, so eviction takes the file unseen for longest. */
+  function touch(id) {
+    const entry = fileUrls.get(id);
+    fileUrls.delete(id);
+    fileUrls.set(id, entry);
+    return entry;
+  }
+
   /** Loads in progress, by id, so showing a conversation twice never opens a file twice. */
   const loading = new Map();
 
   function fileUrl(sid, n) {
     const id = sid + "|" + n;
-    if (fileUrls.has(id)) return Promise.resolve(fileUrls.get(id));
+    if (fileUrls.has(id)) return Promise.resolve(touch(id));
     if (!loading.has(id)) loading.set(id, openFile(sid, n, id).finally(() => loading.delete(id)));
     return loading.get(id);
   }
@@ -173,22 +202,60 @@ export const MESSAGES_SCRIPT = `"use strict";
       extension: Object.hasOwn(EXTENSIONS, file.contentType) ? EXTENSIONS[file.contentType] : "",
     };
     fileUrls.set(id, entry);
+    // Oldest first, but never one near the screen: when more than MAX_OPEN_FILES are in
+    // view at once they all stay open, rather than evicting and reloading each other.
+    for (const [oldId, old] of fileUrls) {
+      if (fileUrls.size <= MAX_OPEN_FILES) break;
+      if (near.has(oldId) || oldId === id) continue;
+      URL.revokeObjectURL(old.url);
+      fileUrls.delete(oldId);
+      const slot = slots.get(oldId);
+      if (slot !== undefined) {
+        // Keep its height, so the thread below doesn't jump when it closes.
+        slot.style.minHeight = slot.offsetHeight + "px";
+        waitForSight(slot);
+      }
+    }
     return entry;
+  }
+
+  /** Shows a place for the file; it loads once it next comes near the screen. */
+  function waitForSight(slot) {
+    slot.dataset.state = "waiting";
+    slot.setAttribute("aria-busy", "true");
+    slot.textContent = "Attachment " + (Number(slot.dataset.n) + 1) + " opens when you scroll to it.";
   }
 
   function showFile(item, sid, n) {
     const slot = document.createElement("p");
-    slot.textContent = "Opening attachment " + (n + 1) + "…";
+    slot.dataset.sid = sid;
+    slot.dataset.n = String(n);
     item.append(slot);
+    slots.set(sid + "|" + n, slot);
+    waitForSight(slot);
+    observer.observe(slot);
+  }
+
+  function loadSlot(slot) {
+    const sid = slot.dataset.sid;
+    const n = Number(slot.dataset.n);
+    slot.dataset.state = "loading";
+    slot.textContent = "Opening attachment " + (n + 1) + "…";
     fileUrl(sid, n).then((file) => {
       if (file?.stale) return;
+      // Evicted before it could be shown: wait to be seen again rather than show a revoked link.
+      if (file !== null && !fileUrls.has(sid + "|" + n)) {
+        waitForSight(slot);
+        return;
+      }
+      slot.dataset.state = "done";
+      slot.setAttribute("aria-busy", "false");
       if (file === null) {
         slot.textContent = "Attachment " + (n + 1) + " isn't downloaded from Twilio yet; press Refresh later.";
       } else if (file.inline) {
         const img = document.createElement("img");
         img.src = file.url;
         img.alt = "Picture " + (n + 1);
-        img.loading = "lazy";
         img.style.maxWidth = "100%";
         slot.replaceChildren(img);
       } else {
@@ -199,6 +266,8 @@ export const MESSAGES_SCRIPT = `"use strict";
         slot.replaceChildren(link);
       }
     }, (err) => {
+      slot.dataset.state = "done";
+      slot.setAttribute("aria-busy", "false");
       slot.textContent = "Attachment " + (n + 1) + " couldn't be opened: " + err.message;
     });
   }
