@@ -127,6 +127,11 @@ test("only the Twilio text webhook is checked by Twilio signature instead of a s
   assert.deepEqual(twilio, ["POST /twilio/sms"]);
 });
 
+test("only the outbound media link is reached by a held random link instead of a session", () => {
+  const link = app.routes.filter((r) => r.access === "link").map((r) => `${r.method} ${r.path}`);
+  assert.deepEqual(link, ["GET /twilio/media", "HEAD /twilio/media"]);
+});
+
 test("every other route, and any unknown path, answers 401 without a valid passkey session", async () => {
   const { browser: owner } = await signedIn();
   const expired = newToken();

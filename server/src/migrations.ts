@@ -132,4 +132,28 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       drop index app.messages_arrived_at;
     `,
   },
+  {
+    id: 5,
+    name: "picture messages",
+    sql: `
+      -- One row per file of a text, sealed to the account public key, purpose "media",
+      -- associated data "<message sid>|<n>". The file's content type is inside the box.
+      create table app.media (
+        message_sid      text not null references app.messages (twilio_sid) on delete cascade,
+        n                smallint not null check (n >= 0),
+        -- Twilio's id for an inbound file, so a retried download never stores it twice.
+        -- Null for files this app sent: their copy on Twilio is found through the message.
+        twilio_media_sid text unique check (twilio_media_sid ~ '^ME[0-9a-f]{32}$'),
+        sealed           bytea not null,
+        primary key (message_sid, n)
+      );
+
+      -- Set once Twilio holds no media for the text any more. Texts stored before this
+      -- change are checked once: inbound ones may still have pictures on Twilio; the app
+      -- had sent none.
+      alter table app.messages add column twilio_media_cleared_at timestamptz;
+      update app.messages set twilio_media_cleared_at = now() where direction = 'outbound';
+      create index messages_media_on_twilio on app.messages (arrived_at) where twilio_media_cleared_at is null;
+    `,
+  },
 ];

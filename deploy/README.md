@@ -202,3 +202,37 @@ unset AT
 The answer's `policy` must list exactly those three. Without **create**, Send shows Twilio's refusal and nothing is stored. Texts to US numbers also need the number's A2P 10DLC campaign (the Messaging Service from PHONE-5 step 5) to be approved; Twilio's error code says if it isn't.
 
 After the deploy, send a text from the web app: `select direction, received_via from app.messages order by arrived_at desc limit 1` shows `outbound | sent`, and the text appears on your other approved devices after **Refresh**.
+
+## Picture messages (PHONE-7)
+
+Texts can carry pictures both ways. Twilio keeps its own copy of every file on a text, received or sent, until it's deleted; the app deletes each one once it has what it needs:
+
+- **Received:** for each file on an incoming text, the app downloads it from Twilio, seals it to the account key, stores only the sealed copy, then deletes Twilio's copy. A file that fails is tried again every 5 minutes, with the catch-up; the text itself is stored either way. Texts that arrived before this deploy are checked once the same way, so pictures Twilio still holds for them are sealed and deleted too.
+- **Sent:** pick JPEG, PNG or GIF pictures (10 at most, 5 MB in all) next to **Send**. Twilio only takes outbound pictures as a link it downloads after accepting the text, so each file waits in the app's memory behind a random link (`https://APP_HOST/twilio/media?t=…`). The link stops working once Twilio has finished with the text, or after 15 minutes, whichever comes first; an app restart also ends it. The file is never written to disk or the database as it is. The sealed copy is stored as soon as Twilio accepts the text, and Twilio's copy is deleted once the text reaches a final status (sent, delivered, undelivered, failed or canceled).
+
+Devices open the sealed files in the browser. JPEG, PNG, GIF, WebP and BMP show as pictures; anything else is offered as a download.
+
+Nothing changes in Coolify: no new variables, secret files or domains; the deploy adds one table and one column to this app's own database. The `/twilio/media` links are under the webhook rule's `https://APP_HOST/twilio/` prefix, which only decides how Twilio signs requests it sends; Twilio's downloads of these links need no signature.
+
+Before merging, give the key from PHONE-5 step 1 the three Messages media permissions, on top of the three it has. Console: the key → Permissions → Messaging, tick the Messages media permissions **list**, **read** and **delete**. Or with the Auth Token:
+
+```sh
+read -rsp 'Auth Token: ' AT; echo
+curl -s -X POST "https://iam.twilio.com/v1/Keys/SK_SID" -u "AC_SID:$AT" \
+  --data-urlencode 'Policy={"allow":["/twilio/messaging/messages/list","/twilio/messaging/messages/read","/twilio/messaging/messages/create","/twilio/messaging/messages.media/list","/twilio/messaging/messages.media/read","/twilio/messaging/messages.media/delete"]}'
+unset AT
+```
+
+The answer's `policy` must list exactly those six. Without them, incoming pictures stay on Twilio and the app logs `media_sync_failed` every 5 minutes until they're added; texts still arrive.
+
+After the deploy:
+
+1. Send a picture to the number. `select message_sid, n, twilio_media_sid from app.media` shows one row per file, and it shows on your approved devices.
+2. Send a picture from the web app. It shows on your other approved devices after **Refresh**. Within 5 minutes of its delivery, `select twilio_sid, twilio_media_cleared_at from app.messages order by arrived_at desc limit 1` has a time in the second column.
+3. For either text, Twilio should list no media left (`MM_SID` is the text's `twilio_sid`); the answer's `media_list` must be `[]`:
+
+   ```sh
+   read -rsp 'Auth Token: ' AT; echo
+   curl -s "https://api.twilio.com/2010-04-01/Accounts/AC_SID/Messages/MM_SID/Media.json" -u "AC_SID:$AT"
+   unset AT
+   ```

@@ -3,12 +3,13 @@ import { createHmac, webcrypto } from "node:crypto";
 import type { Server } from "node:http";
 import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import pg from "pg";
+import { mediaHost } from "../src/mediaHost.js";
 import { open } from "../src/sealed.js";
-import { catchUp, messageAad, OVERLAP_MS, startCatchUp } from "../src/texts.js";
-import { expectedSignature, MAX_PAGES, type Fetch } from "../src/twilio.js";
+import { catchUp, mediaAad, messageAad, OVERLAP_MS, startCatchUp, syncMedia } from "../src/texts.js";
+import { expectedSignature, MAX_MEDIA_BYTES, MAX_PAGES, type Fetch } from "../src/twilio.js";
 import { env } from "./helpers/env.js";
 import { serveApp } from "./helpers/server.js";
-import { NO_TWILIO, TWILIO } from "./helpers/twilio.js";
+import { NO_TWILIO, TWILIO, twilioMedia, type FakeFile } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
 const URL_PATH = "/twilio/sms";
@@ -17,11 +18,13 @@ const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
 let server: Server;
 let base: string;
 let accountPrivateKey: Buffer;
+/** What the app's own Twilio calls (media during a webhook) reach; set per test. */
+let appTwilio: Fetch = NO_TWILIO;
 
 const sid = (n: number, prefix = "SM") => `${prefix}${n.toString(16).padStart(32, "0")}`;
 
 before(async () => {
-  ({ server, base } = await serveApp(pool, NO_TWILIO));
+  ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init)));
 });
 
 after(async () => {
@@ -45,6 +48,7 @@ beforeEach(async () => {
   // Receiving "started" long ago, so the catch-up tests' dated texts all count.
   await admin.query("update app.inbound_sync set started_at = '2026-01-01T00:00:00Z', synced_through = now()");
   await setAccountKey();
+  appTwilio = NO_TWILIO;
 });
 
 afterEach(() => mock.restoreAll());
@@ -152,11 +156,174 @@ test("a signed text is stored once, sealed so only the account key opens it", as
   assert.throws(() => open(accountPrivateKey, row.sealed, "message", messageAad(sid(1), "outbound")));
 });
 
-test("a picture message keeps its media count", async () => {
-  assert.equal((await postText(textParams({ MessageSid: sid(3, "MM"), NumMedia: "2", Body: "" }))).status, 200);
+// ---- picture messages ----
+
+const mediaSid = (n: number) => `ME${n.toString(16).padStart(32, "0")}`;
+const fakeFile = (n: number, contentType: string): FakeFile => ({ sid: mediaSid(n), contentType, data: Buffer.from(`made-up ${contentType} file ${n} ZQX-media-7731`) });
+
+/** The webhook Twilio posts for a picture message with these files. */
+const mmsParams = (messageSid: string, files: FakeFile[]) =>
+  textParams({
+    MessageSid: messageSid,
+    SmsMessageSid: messageSid,
+    SmsSid: messageSid,
+    Body: "",
+    NumMedia: String(files.length),
+    ...Object.fromEntries(
+      files.flatMap((f, i) => [
+        [`MediaUrl${i}`, `https://api.twilio.com/2010-04-01/Accounts/${TWILIO.accountSid}/Messages/${messageSid}/Media/${f.sid}`],
+        [`MediaContentType${i}`, f.contentType],
+      ]),
+    ),
+  });
+
+async function mediaRows(messageSid: string) {
+  const r = await admin.query<{ n: number; twilio_media_sid: string | null; sealed: Buffer }>(
+    "select n, twilio_media_sid, sealed from app.media where message_sid = $1 order by n",
+    [messageSid],
+  );
+  return r.rows;
+}
+
+/** A stored file, opened with the account key: [content type, bytes]. */
+function openFile(messageSid: string, row: { n: number; sealed: Buffer }): [string, Buffer] {
+  const plain = open(accountPrivateKey, row.sealed, "media", mediaAad(messageSid, row.n));
+  const length = plain[0] ?? 0;
+  return [plain.subarray(1, 1 + length).toString("ascii"), plain.subarray(1 + length)];
+}
+
+const clearedAt = async (messageSid: string) =>
+  (await admin.query<{ c: Date | null }>("select twilio_media_cleared_at as c from app.messages where twilio_sid = $1", [messageSid])).rows[0]?.c;
+
+test("a picture message's files are fetched, sealed, stored, then deleted from Twilio", async () => {
+  const mms = sid(3, "MM");
+  const files = [fakeFile(1, "image/jpeg"), fakeFile(2, "video/mp4")];
+  const twilio = twilioMedia({ files: { [mms]: [...files] } });
+  appTwilio = twilio.fetch;
+  assert.equal((await postText(mmsParams(mms, files))).status, 200);
+
   const [row] = await rows();
   assert.ok(row);
   assert.equal(openText(row).numMedia, 2);
+  const stored = await mediaRows(mms);
+  assert.deepEqual(stored.map((r) => [r.n, r.twilio_media_sid]), [[0, mediaSid(1)], [1, mediaSid(2)]]);
+  assert.deepEqual(stored.map((r) => openFile(mms, r)), files.map((f) => [f.contentType, f.data]));
+  // A box is bound to its text and its place in it.
+  assert.throws(() => open(accountPrivateKey, stored[0]!.sealed, "media", mediaAad(mms, 1)));
+  assert.throws(() => open(accountPrivateKey, stored[0]!.sealed, "message", mediaAad(mms, 0)));
+
+  // Each file was read before it was deleted, all with the restricted key; Twilio keeps none.
+  const media = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO.accountSid}/Messages/${mms}/Media`;
+  assert.deepEqual(twilio.calls.map((c) => `${c.method} ${c.url}`), [
+    `GET ${media}.json?PageSize=100`,
+    `GET ${media}/${mediaSid(1)}`,
+    `DELETE ${media}/${mediaSid(1)}.json`,
+    `GET ${media}/${mediaSid(2)}`,
+    `DELETE ${media}/${mediaSid(2)}.json`,
+  ]);
+  const auth = `Basic ${Buffer.from(`${TWILIO.apiKeySid}:${TWILIO.apiKeySecret}`).toString("base64")}`;
+  for (const call of twilio.calls) assert.equal(call.authorization, auth);
+  assert.ok(await clearedAt(mms));
+
+  // The file bytes are nowhere in the database.
+  const db = await everythingStored();
+  for (const f of files) assert.ok(!db.includes(f.data.toString("hex")));
+});
+
+test("a text with no pictures never calls Twilio for media", async () => {
+  assert.equal((await postText(textParams())).status, 200);
+  assert.ok(await clearedAt(sid(1)));
+  assert.deepEqual((await syncMedia(pool, TWILIO, mediaHost(), NO_TWILIO)), { cleared: 0, waiting: 0, failed: 0 });
+});
+
+test("a file that fails to download or delete is retried later, never stored twice, and the text is kept", async () => {
+  const mms = sid(4, "MM");
+  const files = [fakeFile(1, "image/png"), fakeFile(2, "image/gif"), fakeFile(3, "image/jpeg")];
+  const twilioFiles = { [mms]: [...files] };
+  let failing = true;
+  let deleteFailures = 1;
+  const fail = (method: string, url: string) => {
+    if (!failing) return null;
+    if (method === "GET" && url.endsWith(mediaSid(2))) return 500;
+    if (method === "DELETE" && url.includes(mediaSid(1)) && deleteFailures-- > 0) return 503;
+    return null;
+  };
+  mock.method(console, "error", () => {});
+  mock.method(console, "log", () => {});
+  appTwilio = twilioMedia({ files: twilioFiles, fail }).fetch;
+  assert.equal((await postText(mmsParams(mms, files))).status, 200);
+  assert.equal((await rows()).length, 1);
+  // File 1 was stored but its delete failed, so the run stopped there.
+  assert.deepEqual((await mediaRows(mms)).map((r) => r.twilio_media_sid), [mediaSid(1)]);
+  assert.equal(await clearedAt(mms), null);
+
+  // Next run: file 1 isn't stored again but its delete now goes through; file 2 still can't be fetched.
+  const host = mediaHost();
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, twilioMedia({ files: twilioFiles, fail }).fetch), { cleared: 0, waiting: 0, failed: 1 });
+  assert.deepEqual((await mediaRows(mms)).map((r) => r.twilio_media_sid), [mediaSid(1)]);
+  assert.deepEqual(twilioFiles[mms]!.map((f) => f.sid), [mediaSid(2), mediaSid(3)]);
+
+  failing = false;
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, twilioMedia({ files: twilioFiles }).fetch), { cleared: 1, waiting: 0, failed: 0 });
+  const stored = await mediaRows(mms);
+  assert.deepEqual(stored.map((r) => [r.n, r.twilio_media_sid]), [[0, mediaSid(1)], [1, mediaSid(2)], [2, mediaSid(3)]]);
+  assert.deepEqual(stored.map((r) => openFile(mms, r)), files.map((f) => [f.contentType, f.data]));
+  assert.deepEqual(twilioFiles[mms], []);
+  assert.ok(await clearedAt(mms));
+  // Done: the next run has nothing to do.
+  assert.deepEqual(await syncMedia(pool, TWILIO, host, NO_TWILIO), { cleared: 0, waiting: 0, failed: 0 });
+});
+
+test("a file larger than the limit is refused while it downloads, even without a content-length", async () => {
+  const mms = sid(8, "MM");
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: mms, media: "1" })] }]).fetch);
+  const chunk = new Uint8Array(1024 * 1024);
+  let pulled = 0;
+  const list = twilioMedia({ files: { [mms]: [fakeFile(1, "image/png")] } });
+  const fetchFn: Fetch = async (url, init) => {
+    if (!url.endsWith(mediaSid(1))) return list.fetch(url, init);
+    // A chunked answer, no content-length, far past the limit.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 2 * MAX_MEDIA_BYTES + 8 * chunk.length) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(body, { status: 200 });
+  };
+  mock.method(console, "error", () => {});
+  assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), fetchFn), { cleared: 0, waiting: 0, failed: 1 });
+  assert.ok(pulled <= MAX_MEDIA_BYTES + 4 * chunk.length, `read ${pulled} bytes`);
+  assert.deepEqual(await mediaRows(mms), []);
+  assert.equal(list.calls.some((c) => c.method === "DELETE"), false);
+});
+
+test("pictures in a text the catch-up found, or in one stored before this change, are sealed and deleted from Twilio too", async () => {
+  const caught = sid(5, "MM");
+  const older = sid(6, "MM");
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: caught, body: "", media: "1" })] }]).fetch);
+  // A text from before this change: stored with no media mark, as migration 5 leaves it.
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: older, media: "0" })] }]).fetch);
+  await admin.query("update app.messages set twilio_media_cleared_at = null where twilio_sid = $1", [older]);
+  const picture = fakeFile(7, "image/jpeg");
+  const voice = fakeFile(8, "audio/mpeg");
+  const twilioFiles = { [caught]: [picture], [older]: [voice] };
+  assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), twilioMedia({ files: twilioFiles }).fetch), { cleared: 2, waiting: 0, failed: 0 });
+  assert.deepEqual(openFile(caught, (await mediaRows(caught))[0]!), ["image/jpeg", picture.data]);
+  assert.deepEqual(openFile(older, (await mediaRows(older))[0]!), ["audio/mpeg", voice.data]);
+  assert.deepEqual(twilioFiles, { [caught]: [], [older]: [] });
+});
+
+test("without an account key no file is fetched, and the text waits", async () => {
+  const mms = sid(7, "MM");
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: mms, media: "1" })] }]).fetch);
+  await admin.query("truncate app.account_key cascade");
+  mock.method(console, "error", () => {});
+  const twilio = twilioMedia({ files: { [mms]: [fakeFile(1, "image/png")] } });
+  assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), twilio.fetch), { cleared: 0, waiting: 0, failed: 1 });
+  assert.deepEqual(twilio.calls, []);
+  assert.equal(await clearedAt(mms), null);
 });
 
 test("a replayed MessageSid is answered 200 but never stored twice", async () => {
@@ -261,7 +428,7 @@ test("plaintext never reaches the database or the logs", async () => {
   }
   assert.equal((await postText(textParams({ Body: `door code ${marker}`, From: from }))).status, 200);
   const listed = twilioMessage({ sid: sid(9), body: `catch-up ${marker}`, from });
-  await catchUp(pool, TWILIO, fakeTwilio([{ messages: [listed] }]).fetch);
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [listed] }]).fetch);
   assert.equal((await rows()).length, 2);
 
   const db = await everythingStored();
@@ -297,7 +464,7 @@ function twilioMessage(m: { sid: string; body?: string; from?: string; to?: stri
 }
 
 /** Twilio's Messages list, page by page; records every URL and header it was asked for. */
-function fakeTwilio(pages: Page[]) {
+function fakeTwilioList(pages: Page[]) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
   const nextUri = (i: number) => `/2010-04-01/Accounts/${TWILIO.accountSid}/Messages.json?To=x&PageSize=100&Page=${i}&PageToken=PA${i}`;
   const fetchFn: Fetch = async (url, init) => {
@@ -316,7 +483,7 @@ const syncedThrough = async () =>
 test("the catch-up stores texts Twilio received while the server was down, once, and moves the mark", async () => {
   await admin.query("update app.inbound_sync set synced_through = '2026-12-14T23:30:00Z'");
   assert.equal((await postText(textParams({ MessageSid: sid(2) }))).status, 200);
-  const twilio = fakeTwilio([
+  const twilio = fakeTwilioList([
     {
       messages: [
         twilioMessage({ sid: sid(1), body: "first", sent: "Mon, 14 Dec 2026 10:20:30 +0000" }),
@@ -359,7 +526,7 @@ test("the catch-up stores texts Twilio received while the server was down, once,
   assert.equal((await syncedThrough())?.toISOString(), now.toISOString());
 
   // Running again finds the same texts and changes nothing.
-  const again = fakeTwilio([{ messages: [twilioMessage({ sid: sid(1), body: "first" }), twilioMessage({ sid: sid(6, "MM") })] }]);
+  const again = fakeTwilioList([{ messages: [twilioMessage({ sid: sid(1), body: "first" }), twilioMessage({ sid: sid(6, "MM") })] }]);
   assert.deepEqual(await catchUp(pool, TWILIO, again.fetch, () => new Date("2026-12-15T12:05:00Z")), { checked: 2, stored: 0 });
   assert.deepEqual(await rows(), stored);
   assert.equal(new URL(again.calls[0]?.url ?? "").searchParams.get("DateSent>"), "2026-12-14");
@@ -368,11 +535,11 @@ test("the catch-up stores texts Twilio received while the server was down, once,
 test("a catch-up that fails part way keeps the mark where it was, and the next run finishes the job", async () => {
   const mark = new Date("2026-12-15T09:00:00Z");
   await admin.query("update app.inbound_sync set synced_through = $1", [mark]);
-  const failing = fakeTwilio([{ messages: [twilioMessage({ sid: sid(1) })] }, { messages: [], status: 500 }]);
+  const failing = fakeTwilioList([{ messages: [twilioMessage({ sid: sid(1) })] }, { messages: [], status: 500 }]);
   await assert.rejects(catchUp(pool, TWILIO, failing.fetch), /answered 500/);
   assert.equal((await syncedThrough())?.toISOString(), mark.toISOString());
 
-  const working = fakeTwilio([{ messages: [twilioMessage({ sid: sid(1) })] }, { messages: [twilioMessage({ sid: sid(2) })] }]);
+  const working = fakeTwilioList([{ messages: [twilioMessage({ sid: sid(1) })] }, { messages: [twilioMessage({ sid: sid(2) })] }]);
   const now = new Date("2026-12-15T10:00:00Z");
   assert.deepEqual(await catchUp(pool, TWILIO, working.fetch, () => now), { checked: 2, stored: 1 });
   assert.deepEqual((await rows()).map((r) => r.twilio_sid), [sid(1), sid(2)]);
@@ -381,7 +548,7 @@ test("a catch-up that fails part way keeps the mark where it was, and the next r
 
 test("the first catch-up skips texts from before the app started receiving texts", async () => {
   await admin.query("update app.inbound_sync set started_at = '2026-12-15T10:00:00Z', synced_through = '2026-12-15T10:00:00Z'");
-  const twilio = fakeTwilio([
+  const twilio = fakeTwilioList([
     {
       messages: [
         twilioMessage({ sid: sid(1), sent: "Tue, 15 Dec 2026 09:59:59 +0000" }),
@@ -396,7 +563,7 @@ test("the first catch-up skips texts from before the app started receiving texts
 test("the mark never moves back", async () => {
   const mark = new Date("2026-12-15T09:00:00Z");
   await admin.query("update app.inbound_sync set synced_through = $1", [mark]);
-  await catchUp(pool, TWILIO, fakeTwilio([{ messages: [] }]).fetch, () => new Date("2026-12-15T08:00:00Z"));
+  await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [] }]).fetch, () => new Date("2026-12-15T08:00:00Z"));
   assert.equal((await syncedThrough())?.toISOString(), mark.toISOString());
 });
 
@@ -408,7 +575,7 @@ test("the catch-up refuses to follow a next-page link anywhere but this account'
     `/2010-04-01/Accounts/AC${"9".repeat(32)}/Messages.json?Page=1`,
     `/2010-04-01/Accounts/${TWILIO.accountSid}/Calls.json?Page=1`,
   ]) {
-    const twilio = fakeTwilio([{ messages: [], next }, { messages: [] }]);
+    const twilio = fakeTwilioList([{ messages: [], next }, { messages: [] }]);
     await assert.rejects(catchUp(pool, TWILIO, twilio.fetch), /next page/, next);
     assert.equal(twilio.calls.length, 1, next);
   }
@@ -417,7 +584,7 @@ test("the catch-up refuses to follow a next-page link anywhere but this account'
 
 test("the catch-up stops after the page limit instead of following links forever", async () => {
   const pages = Array.from({ length: MAX_PAGES + 1 }, () => ({ messages: [] as unknown[] }));
-  const twilio = fakeTwilio(pages);
+  const twilio = fakeTwilioList(pages);
   await assert.rejects(catchUp(pool, TWILIO, twilio.fetch), /more than/);
   assert.equal(twilio.calls.length, MAX_PAGES);
 });
@@ -425,14 +592,14 @@ test("the catch-up stops after the page limit instead of following links forever
 test("the catch-up refuses a list it can't read, and without an account key stores nothing and keeps the mark", async () => {
   const mark = await syncedThrough();
   for (const bad of [{ sid: "nope" }, { ...twilioMessage({ sid: sid(1) }), from: 5 }, null]) {
-    await assert.rejects(catchUp(pool, TWILIO, fakeTwilio([{ messages: [bad] }]).fetch), /can't read/);
+    await assert.rejects(catchUp(pool, TWILIO, fakeTwilioList([{ messages: [bad] }]).fetch), /can't read/);
   }
   await assert.rejects(
     catchUp(pool, TWILIO, async () => new Response(JSON.stringify({ next_page_uri: null }), { status: 200 })),
     /no messages array/,
   );
   await admin.query("truncate app.account_key cascade");
-  await assert.rejects(catchUp(pool, TWILIO, fakeTwilio([{ messages: [twilioMessage({ sid: sid(1) })] }]).fetch), /no account key/);
+  await assert.rejects(catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: sid(1) })] }]).fetch), /no account key/);
   assert.deepEqual(await rows(), []);
   assert.equal((await syncedThrough())?.toISOString(), mark?.toISOString());
 });
@@ -447,7 +614,7 @@ test("the scheduled catch-up runs at once and never starts a run while one is st
     return new Response(JSON.stringify({ messages: [], next_page_uri: null }), { status: 200 });
   };
   mock.method(console, "log", () => {});
-  const scheduled = startCatchUp(pool, TWILIO, fetchFn, 20);
+  const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fetchFn, 20);
   try {
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(calls, 1);

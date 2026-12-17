@@ -17,20 +17,37 @@ import type { TwilioConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
-import { E164, listSealed, MAX_BODY_CHARS, sendAndStore, storeInbound } from "./texts.js";
+import { TOKEN, type MediaHost } from "./mediaHost.js";
+import {
+  E164,
+  listSealed,
+  MAX_BODY_CHARS,
+  MAX_FILES,
+  MAX_FILES_BYTES,
+  sealedMedia,
+  sendAndStore,
+  SENDABLE_TYPES,
+  storeInbound,
+  syncMessageMedia,
+  type OutboundFile,
+} from "./texts.js";
 import { MESSAGE_SID, SendError, signatureProblem, type Fetch } from "./twilio.js";
 
 export const SESSION_COOKIE = "__Host-session";
 export const FLOW_COOKIE = "__Host-auth-flow";
 const BODY_LIMIT = 64 * 1024;
+/** A text with files: 5 MB of files as base64url, plus the text and the JSON around it. */
+const SEND_BODY_LIMIT = Math.ceil((MAX_FILES_BYTES * 4) / 3) + 64 * 1024;
 
 /**
  * public: anyone may call it (health check and the sign-in ceremony itself).
  * session: needs a passkey session; without one the answer is 401.
  * twilio: Twilio's webhooks; no session, but the request must carry this app's Twilio
  *   signature, checked before anything else happens (403 otherwise).
+ * link: files being sent, for Twilio to fetch; no session, only a random link that
+ *   src/mediaHost.ts holds for a short time (404 otherwise).
  */
-export type Access = "public" | "session" | "twilio";
+export type Access = "public" | "session" | "twilio" | "link";
 
 interface Context {
   readonly req: IncomingMessage;
@@ -38,11 +55,12 @@ interface Context {
   readonly cookies: ReadonlyMap<string, string>;
   /** Set on every route whose access is "session". */
   readonly session: Session | null;
-  body(): Promise<Record<string, unknown>>;
+  /** The JSON body; `limit` bytes at most (64 KiB unless the route says otherwise). */
+  body(limit?: number): Promise<Record<string, unknown>>;
 }
 
 export interface Route {
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "HEAD" | "POST";
   readonly path: string;
   readonly access: Access;
   handle(ctx: Context): Promise<void>;
@@ -88,22 +106,22 @@ function json(res: ServerResponse, status: number, value: unknown, extra: Record
 
 const html = (res: ServerResponse, body: string): void => send(res, 200, "text/html; charset=utf-8", body);
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage, limit = BODY_LIMIT): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > BODY_LIMIT) throw new HttpError(413, "request body too large");
+    if (size > limit) throw new HttpError(413, "request body too large");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(415, "content-type must be application/json");
   }
-  const text = await readBody(req);
+  const text = await readBody(req, limit);
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -137,10 +155,33 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(await readBody(req));
 }
 
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+/** The files of a send request, checked against Twilio's MMS limits. */
+function outboundFiles(media: unknown): OutboundFile[] {
+  if (media === undefined) return [];
+  if (!Array.isArray(media) || media.length > MAX_FILES) throw new HttpError(400, `Attach at most ${MAX_FILES} files`);
+  let total = 0;
+  const files = media.map((raw: unknown): OutboundFile => {
+    const { contentType, data } = (raw ?? {}) as Record<string, unknown>;
+    if (typeof contentType !== "string" || !SENDABLE_TYPES.has(contentType)) {
+      throw new HttpError(400, "Only JPEG, PNG and GIF pictures can be sent");
+    }
+    // A length of 1 more than a multiple of 4 can't be base64url; Node would silently drop the last character.
+    if (typeof data !== "string" || !BASE64URL.test(data) || data.length % 4 === 1) throw new HttpError(400, "A file's data must be base64url");
+    const bytes = Buffer.from(data, "base64url");
+    if (bytes.length === 0) throw new HttpError(400, "A file is empty");
+    total += bytes.length;
+    return { contentType, data: bytes };
+  });
+  if (total > MAX_FILES_BYTES) throw new HttpError(400, "Files may be 5 MB in all");
+  return files;
+}
+
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
-/** `fetchFn` is how the app reaches Twilio's API to send texts. */
-export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch): App {
+/** `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio fetches them. */
+export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch, host: MediaHost): App {
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
       "set-cookie": [cookie(SESSION_COOKIE, sessionToken, SESSION_TTL_MS), cookie(FLOW_COOKIE, "", 0)],
@@ -282,14 +323,16 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
       access: "session",
       async handle({ res, session, body }) {
         await requireApprovedDevice(db, session!);
-        const { to, body: text } = await body();
+        const { to, body: text, media } = await body(SEND_BODY_LIMIT);
         if (typeof to !== "string" || !E164.test(to)) throw new HttpError(400, "to must be a number in E.164 form, such as +15551234567");
         if (to === twilio.phoneNumber) throw new HttpError(400, "That's this app's own number");
-        if (typeof text !== "string" || text.trim() === "" || [...text].length > MAX_BODY_CHARS) {
-          throw new HttpError(400, `The message must have 1 to ${MAX_BODY_CHARS} characters`);
+        const files = outboundFiles(media);
+        // A picture may go without words; a text without pictures needs some.
+        if (typeof text !== "string" || [...text].length > MAX_BODY_CHARS || (files.length === 0 && text.trim() === "")) {
+          throw new HttpError(400, `The message must have 1 to ${MAX_BODY_CHARS} characters, or a picture`);
         }
         try {
-          const sent = await sendAndStore(db, twilio, to, text, fetchFn);
+          const sent = await sendAndStore(db, twilio, host, rp.appOrigin, { to, body: text, files }, fetchFn);
           console.log(JSON.stringify({ event: "twilio_text_sent", sid: sent.sid }));
           json(res, 200, { sid: sent.sid, arrivedAt: sent.arrivedAt.toISOString() });
         } catch (err) {
@@ -300,6 +343,47 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
         }
       },
     },
+    {
+      // One file of a stored text, still sealed: ?sid=<message sid>&n=<0-based number>.
+      method: "GET",
+      path: "/api/media",
+      access: "session",
+      async handle({ req, res, session }) {
+        await requireApprovedDevice(db, session!);
+        const query = new URL(req.url ?? "/", "http://local").searchParams;
+        const sid = query.get("sid") ?? "";
+        const n = query.get("n") ?? "";
+        if (!MESSAGE_SID.test(sid) || !/^\d{1,4}$/.test(n)) throw new HttpError(400, "sid must be a message SID and n a file number");
+        const sealed = await sealedMedia(db, sid, Number(n));
+        if (sealed === null) throw new HttpError(404, "This file isn't stored yet");
+        json(res, 200, { sealed: sealed.toString("base64url") });
+      },
+    },
+    ...(["GET", "HEAD"] as const).map(
+      (method): Route => ({
+        // A file being sent, for Twilio to fetch: the only plaintext this app ever serves,
+        // reachable only by its random link and only while src/mediaHost.ts holds it.
+        method,
+        path: "/twilio/media",
+        access: "link",
+        async handle({ req, res }) {
+          const token = new URL(req.url ?? "/", "http://local").searchParams.get("t") ?? "";
+          const file = TOKEN.test(token) ? host.get(token) : undefined;
+          if (file === undefined) {
+            json(res, 404, { error: "not found" });
+            return;
+          }
+          res.writeHead(200, {
+            "content-type": file.contentType,
+            "content-length": String(file.data.length),
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
+          });
+          res.end(method === "HEAD" ? undefined : file.data);
+        },
+      }),
+    ),
     { method: "GET", path: "/", access: "session", handle: async ({ res, session }) => html(res, homePage(session?.label ?? "")) },
     {
       // Twilio's "A message comes in" webhook for this app's number.
@@ -340,6 +424,14 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
           throw new HttpError(503, "encryption isn't set up yet");
         }
         console.log(JSON.stringify({ event: "twilio_text_received", sid, duplicate: result === "duplicate" }));
+        if (numMedia > 0) {
+          // The text is kept either way; files that fail here are retried by the media sync.
+          try {
+            await syncMessageMedia(db, twilio, host, { sid, direction: "inbound" }, fetchFn);
+          } catch (err) {
+            console.error(JSON.stringify({ event: "media_sync_failed", sid, message: err instanceof Error ? err.message : String(err) }));
+          }
+        }
         send(res, 200, "text/xml", EMPTY_TWIML);
       },
     },
@@ -352,7 +444,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
     let session: Session | null = null;
     // Anything not explicitly public or Twilio's, unknown paths included, needs a session
     // first, so a route added later is protected unless it says otherwise.
-    if (route?.access !== "public" && route?.access !== "twilio") {
+    if (route?.access !== "public" && route?.access !== "twilio" && route?.access !== "link") {
       session = await findSession(db, cookies.get(SESSION_COOKIE));
       if (session === null) {
         unauthorized(req, res);
@@ -363,13 +455,14 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
       json(res, 404, { error: "not found" });
       return;
     }
-    // Cross-site request forgery: a POST must come from the app's own pages. Twilio's
-    // webhooks carry no Origin; their signature is checked in the route instead.
-    if (route.access !== "twilio" && req.method !== "GET" && req.headers.origin !== rp.appOrigin) {
+    // Cross-site request forgery: a POST must come from the app's own pages (GET and HEAD
+    // change nothing). Twilio's webhooks carry no Origin; their signature is checked in
+    // the route instead.
+    if (route.access !== "twilio" && req.method !== "GET" && req.method !== "HEAD" && req.headers.origin !== rp.appOrigin) {
       json(res, 403, { error: "request from another site" });
       return;
     }
-    await route.handle({ req, res, cookies, session, body: () => readJson(req) });
+    await route.handle({ req, res, cookies, session, body: (limit) => readJson(req, limit) });
   }
 
   return {
