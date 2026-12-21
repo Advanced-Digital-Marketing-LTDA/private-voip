@@ -23,8 +23,23 @@ export ANDROID_CERT_SHA256
 test-server/start.sh
 
 echo no | avdmanager create avd --force --name test --package "$image" --device pixel_7
-emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > test-server/emulator.log 2>&1 &
-timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+emulator -avd test -cores 4 -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > test-server/emulator.log 2>&1 &
+booted() { timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'; }
+booted
+# The first boot can be slow enough for "System UI isn't responding" to cover the app for good.
+# So test after a restart, without system dialogs; a crash of the app still fails its test.
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $scale 0; done
+adb shell settings put global hide_error_dialogs 1
+first=$(adb shell cat /proc/sys/kernel/random/boot_id)
+adb shell svc power reboot || echo "the restart cut adb off, as expected"
+export first
+timeout 120 bash -c 'until now=$(adb shell cat /proc/sys/kernel/random/boot_id 2> /dev/null) && [ -n "$now" ] && [ "$now" != "$first" ]; do sleep 1; done' ||
+  { echo "the emulator didn't restart" >&2; exit 1; }
+booted
+if [ "$(adb shell settings get global hide_error_dialogs)" != 1 ]; then
+  echo "the emulator lost its settings in the restart" >&2
+  exit 1
+fi
 
 packages=$(adb shell pm list packages)
 if ! grep -q '^package:com\.android\.credentialmanager' <<< "$packages"; then
@@ -38,7 +53,6 @@ fi
 adb reverse tcp:3100 tcp:3100
 adb reverse tcp:3101 tcp:3101
 adb shell wm dismiss-keyguard
-for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $scale 0; done
 
 adb install testpasskeys/build/outputs/apk/debug/testpasskeys-debug.apk
 service=com.adm.testpasskeys/com.adm.testpasskeys.PasskeyService
