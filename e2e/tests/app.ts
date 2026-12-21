@@ -85,7 +85,10 @@ export async function enroll(page: Page, label: string): Promise<void> {
 }
 
 // Twilio orders fields by UTF-16 code unit, not by locale.
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+function byCodeUnit(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
 
 /** Posts a form to a Twilio webhook, signed with the shared key as Twilio signs it. */
 export function signedPost(request: APIRequestContext, path: string, fields: Record<string, string>, secret = WEBHOOK_SECRET) {
