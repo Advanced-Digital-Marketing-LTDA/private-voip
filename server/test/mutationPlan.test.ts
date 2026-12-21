@@ -4,7 +4,15 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vitest";
-import { changedFiles, testSetupChanges } from "../scripts/mutation-plan.mjs";
+
+// Loaded in its own Node process: the scripts aren't part of the TypeScript build.
+const PLAN = new URL("../scripts/mutation-plan.mjs", import.meta.url).href;
+function plan(fn: "changedFiles" | "testSetupChanges", base: string, dir: string): string[] {
+  const code = `import { ${fn} } from ${JSON.stringify(PLAN)}; console.log(JSON.stringify(${fn}(${JSON.stringify(base)}, ${JSON.stringify(dir)})));`;
+  return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+}
+const changedFiles = (base: string, dir: string) => plan("changedFiles", base, dir);
+const testSetupChanges = (base: string, dir: string) => plan("testSetupChanges", base, dir);
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -57,7 +65,7 @@ test("a changed or renamed test counts as a test change; a changed, renamed or d
 
 test("a base git can't find fails loudly", () => {
   const { dir } = repo();
-  assert.throws(() => changedFiles("nope", dir), /git diff nope\.\.\.HEAD failed with status 128/);
+  assert.throws(() => changedFiles("nope", dir), (err: { stderr: string }) => /git diff nope\.\.\.HEAD failed with status 128/.test(err.stderr));
 });
 
 test("a change to the mutation scripts counts as a test change, so the gate can't be loosened on its own", () => {
