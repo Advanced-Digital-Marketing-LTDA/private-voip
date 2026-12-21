@@ -5,12 +5,11 @@ import { readFileSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { unmutated } from '../stryker.config.mjs';
+import { changedFiles, testSetupChanges } from './mutation-plan.mjs';
 
 const base = process.argv[2];
 if (!base) throw new Error('Pass the base commit or branch to compare against, for example origin/main');
 if (!/^[A-Za-z0-9][\w./-]*$/.test(base)) throw new Error(`Not a branch or commit name: ${base}`);
-// Absolute paths, so nothing earlier on PATH stands in for them.
-const GIT = '/usr/bin/git';
 const STRYKER = fileURLToPath(new URL('../node_modules/@stryker-mutator/core/bin/stryker.js', import.meta.url));
 
 function stryker(args) {
@@ -20,17 +19,13 @@ function stryker(args) {
   return result.status;
 }
 
-const diff = spawnSync(GIT, ['diff', '-z', '--relative', '--name-only', '--diff-filter=AMR', `${base}...HEAD`, '--', '.'], { encoding: 'utf8' });
-if (diff.error) throw diff.error;
-if (diff.status !== 0) throw new Error(`git diff ${base}...HEAD failed with status ${diff.status}: ${diff.stderr}`);
-const changed = diff.stdout.split('\0').filter(Boolean);
-
-const testSetup = changed.filter(file => !file.startsWith('src/') && !file.startsWith('scripts/') && file !== '.gitignore');
+const testSetup = testSetupChanges(base, process.cwd());
 if (testSetup.length > 0) {
   console.log(`The tests or their setup changed, so every file is mutated:\n${testSetup.join('\n')}`);
   process.exit(stryker(['stryker.config.mjs']));
 }
 
+const changed = changedFiles(base, process.cwd());
 const sources = changed.filter(file => file.startsWith('src/'));
 const isSkipped = file => unmutated.some(pattern => matchesGlob(file, pattern));
 const files = sources.filter(file => file.endsWith('.ts') && !isSkipped(file));
