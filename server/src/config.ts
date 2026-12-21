@@ -5,6 +5,8 @@ export interface Config {
   readonly appOrigin: string;
   /** The WebAuthn relying party id: the origin's host name. */
   readonly rpID: string;
+  /** SHA-256 fingerprint of the certificate the Android app is signed with, as keytool prints it. */
+  readonly androidCert: string;
 }
 
 export class ConfigError extends Error {}
@@ -62,6 +64,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrl: postgresUrl(env, "DATABASE_URL"),
     appOrigin: origin.origin,
     rpID: origin.hostname,
+    androidCert: matching(
+      env,
+      "ANDROID_CERT_SHA256",
+      /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/,
+      "the SHA-256 fingerprint keytool prints for the Android app's certificate (32 pairs of hex digits joined by colons)",
+    ),
   };
 }
 

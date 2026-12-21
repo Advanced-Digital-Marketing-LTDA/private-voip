@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Private phone</string>
+    <string name="sign_in">Sign in with a passkey</string>
+    <string name="sign_out">Sign out</string>
+    <string name="signed_in">Signed in with the passkey “%1$s”.</string>
+    <string name="try_again">Try again</string>
+    <string name="working">Working…</string>
+</resources>

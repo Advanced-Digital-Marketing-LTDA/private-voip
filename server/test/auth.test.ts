@@ -11,11 +11,10 @@ import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/aut
 import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
-import { serveApp } from "./helpers/server.js";
+import { APP_CERT, appOriginOf, RP, serveApp } from "./helpers/server.js";
 import { NO_TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
-const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
 const appUrl = env("TEST_APP_URL");
 const pool = new pg.Pool({ connectionString: appUrl, max: 4 });
 const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
@@ -112,13 +111,14 @@ const PUBLIC_ROUTES = [
   "GET /enroll",
   "GET /auth.js",
   "GET /sw.js",
+  "GET /.well-known/assetlinks.json",
   "POST /api/auth/register/options",
   "POST /api/auth/register/verify",
   "POST /api/auth/login/options",
   "POST /api/auth/login/verify",
 ];
 
-test("only the health check, the sign-in pages and steps, and the service worker are public", () => {
+test("only the health check, the sign-in pages and steps, the service worker and the app's asset links are public", () => {
   const open = app.routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`);
   assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
 });
@@ -356,7 +356,7 @@ test("starts racing on one enrollment link still stop at the cap", async () => {
 test("the enroll command prints a one-time link that adds a passkey", async () => {
   const script = fileURLToPath(new URL("../dist/src/bin/enroll.js", import.meta.url));
   const { stdout } = await promisify(execFile)(process.execPath, [script], {
-    env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN },
+    env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN, ANDROID_CERT_SHA256: APP_CERT },
   });
   const link = stdout.split("\n")[0] ?? "";
   assert.match(link, /^https:\/\/phone\.example\.com\/enroll#[A-Za-z0-9_-]{43}$/);
@@ -440,4 +440,42 @@ test("the page script adds a passkey and signs in without the browser's toJSON()
   const browser = new Browser();
   assert.equal(await runPage("login", browser, passkey), "/");
   assert.equal((await browser.request("GET", "/api/session")).status, 200);
+});
+
+const OTHER_CERT = `00${APP_CERT.slice(2)}`;
+
+test("the Android app signs in with a passkey added on the web, and an app signed by anyone else can't", async () => {
+  const { passkey } = await signedIn();
+  const phone = new Browser();
+  assert.equal((await phone.login(passkey, appOriginOf(OTHER_CERT))).status, 400);
+  assert.equal((await phone.request("GET", "/api/session")).status, 401);
+  assert.equal((await phone.login(passkey, appOriginOf(APP_CERT))).status, 200);
+  assert.equal((await phone.request("GET", "/api/session")).status, 200);
+});
+
+test("a passkey can't be added from the Android app", async () => {
+  const phone = new Browser();
+  const options = await phone.post("/api/auth/register/options", { token: await enrollmentToken() });
+  const response = new SoftPasskey().create(options.data as any, appOriginOf(APP_CERT));
+  assert.equal((await phone.post("/api/auth/register/verify", { response, label: "phone" })).status, 400);
+});
+
+/** Android's check before it lets an app use a site's passkeys: does the site vouch for this app? */
+async function siteVouchesFor(packageName: string, cert: string): Promise<boolean> {
+  const res = await fetch(`${base}/.well-known/assetlinks.json`, { redirect: "error" });
+  if (res.status !== 200 || res.headers.get("content-type") !== "application/json") return false;
+  const statements = (await res.json()) as { relation: string[]; target: Record<string, unknown> }[];
+  return statements.some(
+    ({ relation, target }) =>
+      relation.includes("delegate_permission/common.get_login_creds") &&
+      target.namespace === "android_app" &&
+      target.package_name === packageName &&
+      (target.sha256_cert_fingerprints as string[]).includes(cert),
+  );
+}
+
+test("the site vouches to Android for this app signed with its own certificate, and for nothing else", async () => {
+  assert.equal(await siteVouchesFor("com.adm.privatephone", APP_CERT), true);
+  assert.equal(await siteVouchesFor("com.adm.privatephone", OTHER_CERT), false);
+  assert.equal(await siteVouchesFor("com.example.other", APP_CERT), false);
 });

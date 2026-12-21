@@ -12,7 +12,11 @@ import { recordPushes } from "./push.js";
 import { TWILIO, VOICE } from "./twilio.js";
 
 export const ORIGIN = "https://phone.example.com";
-export const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
+/** The certificate the Android app is signed with, as keytool prints its fingerprint; a made-up one. */
+export const APP_CERT = Array.from({ length: 32 }, (_, i) => (i + 200).toString(16).toUpperCase().padStart(2, "0")).join(":");
+/** How Android names an app signed with a certificate, in the passkey answers it makes. */
+export const appOriginOf = (cert: string) => `android:apk-key-hash:${Buffer.from(cert.replaceAll(":", ""), "hex").toString("base64url")}`;
+export const RP = { appOrigin: ORIGIN, rpID: "phone.example.com", androidCert: APP_CERT };
 
 /** Brings the test database up to date and serves the app on a free local port. */
 export async function serveApp(

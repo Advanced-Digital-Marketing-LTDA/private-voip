@@ -13,6 +13,7 @@ export const APP_URL = env("APP_URL");
 const APP_CONTAINER = env("E2E_APP_CONTAINER");
 export const ACCOUNT_SID = env("TWILIO_ACCOUNT_SID");
 export const PHONE_NUMBER = env("TWILIO_PHONE_NUMBER");
+export const ANDROID_CERT = env("ANDROID_CERT_SHA256");
 const WEBHOOK_KEY_ID = env("TWILIO_WEBHOOK_KEY_ID");
 const WEBHOOK_SECRET = readFileSync(env("E2E_WEBHOOK_KEY_SECRET_FILE"), "utf8").trim();
 

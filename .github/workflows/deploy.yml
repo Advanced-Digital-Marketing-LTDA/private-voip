@@ -3,7 +3,7 @@ name: deploy
 on:
   push:
     branches: [main]
-    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "android/**", ".github/workflows/android.yml", "**/*.md"]
   workflow_dispatch:
 
 concurrency:

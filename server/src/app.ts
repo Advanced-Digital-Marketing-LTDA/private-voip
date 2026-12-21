@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type pg from "pg";
 import {
+  assetLinks,
   endSession,
   finishLogin,
   finishRegistration,
@@ -230,6 +231,7 @@ export function createApp(
         }
       },
     },
+    { method: "GET", path: "/.well-known/assetlinks.json", access: "public", handle: async ({ res }) => json(res, 200, assetLinks(rp)) },
     { method: "GET", path: "/login", access: "public", handle: async ({ res }) => html(res, LOGIN_PAGE) },
     { method: "GET", path: "/enroll", access: "public", handle: async ({ res }) => html(res, ENROLL_PAGE) },
     {

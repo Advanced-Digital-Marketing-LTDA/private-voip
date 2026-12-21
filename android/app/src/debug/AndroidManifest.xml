@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The emulator tests reach their server at http://localhost; release builds stay https only. -->
+    <application
+        android:networkSecurityConfig="@xml/network_security_debug"
+        tools:ignore="UnusedAttribute" />
+</manifest>

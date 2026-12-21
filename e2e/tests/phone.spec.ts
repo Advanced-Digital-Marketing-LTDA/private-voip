@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ACCOUNT_SID, enroll, FAKE_PUSH_SERVICE, newDevice, PHONE_NUMBER, signedPost, type Device } from "./app.js";
+import { ACCOUNT_SID, ANDROID_CERT, enroll, FAKE_PUSH_SERVICE, newDevice, PHONE_NUMBER, signedPost, type Device } from "./app.js";
 
 // One account, used by every step in order: the first device sets up encryption, the
 // others are approved by it or by the recovery key.
@@ -25,6 +25,14 @@ test.afterEach(() => {
 
 test.afterAll(async () => {
   for (const device of opened) await device.context.close();
+});
+
+test("Android can check, without a session or a redirect, that the site trusts the app's own certificate only", async ({ request }) => {
+  const answer = await request.get("/.well-known/assetlinks.json", { maxRedirects: 0 });
+  expect(answer.status()).toBe(200);
+  const links = (await answer.json()) as { relation: string[]; target: { package_name: string; sha256_cert_fingerprints: string[] } }[];
+  const mayUsePasskeys = links.filter((l) => l.relation.includes("delegate_permission/common.get_login_creds")).map((l) => l.target);
+  expect(mayUsePasskeys).toEqual([{ namespace: "android_app", package_name: "com.adm.privatephone", sha256_cert_fingerprints: [ANDROID_CERT] }]);
 });
 
 test("a new passkey signs in to the home page, and every other route needs a session", async ({ browser, request }) => {
