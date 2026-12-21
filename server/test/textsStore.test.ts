@@ -190,9 +190,15 @@ async function oneRun(fetchFn: Fetch) {
 }
 
 test("a scheduled run logs what the catch-up checked and stored, and logs media only when there was some", async () => {
+  const mediaQuery = vi.spyOn(pool, "query") as unknown as { mock: { calls: unknown[][]; results: { value: Promise<{ rowCount: number }> }[] } };
   const run = await oneRun(page([listed(1, null)]));
   await vi.waitFor(() => assert.deepEqual(run.logs, [{ event: "catch_up_done", checked: 1, stored: 1 }]));
-  await new Promise((r) => setTimeout(r, 200));
+  // The media sync's one query found nothing; once it has answered and every step after it
+  // has run, the run is over, and a media line would already be logged.
+  await vi.waitFor(() => assert.ok(mediaQuery.mock.calls.some(([sql]) => String(sql).includes("twilio_media_cleared_at is null order by"))));
+  const i = mediaQuery.mock.calls.findIndex(([sql]) => String(sql).includes("twilio_media_cleared_at is null order by"));
+  assert.equal((await mediaQuery.mock.results[i]!.value).rowCount, 0);
+  await new Promise((r) => setImmediate(r));
   assert.deepEqual(run.logs, [{ event: "catch_up_done", checked: 1, stored: 1 }]);
   assert.deepEqual(run.errors, []);
 });

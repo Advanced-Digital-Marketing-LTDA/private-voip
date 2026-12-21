@@ -114,8 +114,16 @@ test("any https address on a known push host is a push endpoint, up to the lengt
   );
 });
 
+/** A host that isn't a push host, and that no push host becomes by having it appended. */
+const notPushHost = (d: string) => !PUSH_HOSTS.includes(d) && d !== "notify.windows.com" && !d.endsWith(".notify.windows.com");
+
+test("the other hosts the next property draws exclude every Windows push host, the bare domain included", () => {
+  for (const d of ["notify.windows.com", "wns2-par02p.notify.windows.com", "fcm.googleapis.com"]) assert.equal(notPushHost(d), false, d);
+  assert.equal(notPushHost("example.com"), true);
+});
+
 test("an address on any other host, scheme, port or with credentials is never a push endpoint", async () => {
-  const other = fc.domain().filter((d) => !PUSH_HOSTS.includes(d) && !d.endsWith(".notify.windows.com"));
+  const other = fc.domain().filter(notPushHost);
   await fc.assert(
     fc.property(
       fc.oneof(

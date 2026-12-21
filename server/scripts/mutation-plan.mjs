@@ -14,7 +14,7 @@ function diff(base, cwd, filter) {
 /** Files under cwd added, changed or renamed since base: the only ones that can be mutated. */
 export const changedFiles = (base, cwd) => diff(base, cwd, 'AMR');
 
-/** Test and setup files added, changed, renamed or deleted since base. Any one can weaken the tests of every file. */
+/** Test, setup and mutation-script files added, changed, renamed or deleted since base. Any one can weaken the tests of every file. */
 export function testSetupChanges(base, cwd) {
-  return diff(base, cwd, 'AMRD').filter(file => !file.startsWith('src/') && !file.startsWith('scripts/') && file !== '.gitignore');
+  return diff(base, cwd, 'AMRD').filter(file => !file.startsWith('src/') && file !== '.gitignore');
 }

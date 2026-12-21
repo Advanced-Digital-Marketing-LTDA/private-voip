@@ -31,9 +31,10 @@ jobs:
 
       - name: Make throwaway passwords for this run
         run: |
-          echo "ADMIN_PW=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
-          echo "APP_PW=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
-          echo "OWNER_PW=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          for name in ADMIN_PW APP_PW OWNER_PW; do
+            pw=$(openssl rand -hex 16)
+            echo "$name=$pw" >> "$GITHUB_ENV"
+          done
 
       - name: Start Postgres with the real init script, and a second one that trusts every login
         run: |

@@ -59,3 +59,11 @@ test("a base git can't find fails loudly", () => {
   const { dir } = repo();
   assert.throws(() => changedFiles("nope", dir), /git diff nope\.\.\.HEAD failed with status 128/);
 });
+
+test("a change to the mutation scripts counts as a test change, so the gate can't be loosened on its own", () => {
+  const { dir, git, write } = repo();
+  write("scripts/mutate-changed.mjs", "// changed\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "loosen");
+  assert.deepEqual(testSetupChanges("main", dir), ["scripts/mutate-changed.mjs"]);
+});

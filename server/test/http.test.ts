@@ -108,7 +108,7 @@ test("a body of up to 64 KiB is read, and one byte more is refused", async () =>
     return `{"x":"${"a".repeat(bytes - shell.length)}"}`;
   };
   const post = (body: string) => answer(request("/api/devices/reject", { cookie, type: "application/json", body }));
-  assert.notEqual((await post(sized(64 * 1024))).status, 413);
+  assert.equal((await post(sized(64 * 1024))).status, 403);
   assert.deepEqual(await post(sized(64 * 1024 + 1)), { status: 413, body: { error: "request body too large" } });
 });
 

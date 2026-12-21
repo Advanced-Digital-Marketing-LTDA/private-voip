@@ -16,7 +16,7 @@ private-voip is a private phone app for one person: texts and calls on a Twilio 
 
 ## Testing
 
-Required for every change, and run in CI on every pull request:
+Required for every change, and run in CI on every pull request that changes more than Markdown:
 
 - Functionality tests through the real server code against a real Postgres (`server/test`, Vitest).
 - Property tests with fast-check for logic that takes any input.
