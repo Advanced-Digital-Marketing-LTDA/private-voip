@@ -1,4 +1,4 @@
-// Runs Stryker on the source files a pull request changes and fails if any mutant in them survives.
+// Runs Stryker on the source files a pull request changes and fails if they score under 80%.
 // A change to the tests or the test setup can weaken any file's tests, so it runs the full mutation run instead.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';

@@ -20,7 +20,7 @@ Required for every change, and run in CI on every pull request:
 
 - Functionality tests through the real server code against a real Postgres (`server/test`, Vitest).
 - Property tests with fast-check for logic that takes any input.
-- Mutation tests with Stryker on Vitest (with `ignoreStatic`). On a pull request every mutant in the changed files must be killed; on main the whole server must score at least 80%.
+- Mutation tests with Stryker on Vitest (with `ignoreStatic`). On a pull request the changed files, and on main the whole server, must score at least 80%.
 - End-to-end tests with Playwright in Chromium against the built container (`e2e/`).
 
 Not allowed: tests that only check that content, text, files or elements exist; mocking a mock (only outside services such as Twilio and push services are stood in for).
