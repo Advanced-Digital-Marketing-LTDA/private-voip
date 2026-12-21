@@ -16,9 +16,12 @@ export const PHONE_NUMBER = env("TWILIO_PHONE_NUMBER");
 const WEBHOOK_KEY_ID = env("TWILIO_WEBHOOK_KEY_ID");
 const WEBHOOK_SECRET = readFileSync(env("E2E_WEBHOOK_KEY_SECRET_FILE"), "utf8").trim();
 
+// An absolute path, so nothing earlier on PATH stands in for it.
+const DOCKER = "/usr/bin/docker";
+
 /** A one-time passkey link, made the only way there is: the enroll command in the app container. */
 export function enrollLink(): string {
-  const out = execFileSync("docker", ["exec", APP_CONTAINER, "node", "dist/src/bin/enroll.js"], { encoding: "utf8" });
+  const out = execFileSync(DOCKER, ["exec", APP_CONTAINER, "node", "dist/src/bin/enroll.js"], { encoding: "utf8" });
   const link = out.split("\n").find((line) => line.startsWith(`${APP_URL}/enroll#`));
   if (link === undefined) throw new Error(`The enroll command printed no link:\n${out}`);
   return link;
@@ -81,12 +84,15 @@ export async function enroll(page: Page, label: string): Promise<void> {
   await page.waitForURL(`${APP_URL}/`);
 }
 
+// Twilio orders fields by UTF-16 code unit, not by locale.
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Posts a form to a Twilio webhook, signed with the shared key as Twilio signs it. */
 export function signedPost(request: APIRequestContext, path: string, fields: Record<string, string>, secret = WEBHOOK_SECRET) {
   const params = new URLSearchParams(fields);
   let data = APP_URL + path;
-  for (const name of [...new Set(params.keys())].sort()) {
-    for (const value of params.getAll(name).sort()) data += name + value;
+  for (const name of [...new Set(params.keys())].sort(byCodeUnit)) {
+    for (const value of params.getAll(name).sort(byCodeUnit)) data += name + value;
   }
   return request.post(path, {
     headers: {
