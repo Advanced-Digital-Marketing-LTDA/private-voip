@@ -116,6 +116,21 @@ export function loadTwilioConfig(env: NodeJS.ProcessEnv, read: (path: string) =>
   };
 }
 
+/** What browser calls need: a Standard API key to sign Access Tokens, and the TwiML App outgoing calls use. */
+export interface VoiceConfig {
+  readonly keySid: string;
+  readonly keySecret: string;
+  readonly twimlAppSid: string;
+}
+
+export function loadVoiceConfig(env: NodeJS.ProcessEnv, read: (path: string) => string): VoiceConfig {
+  return {
+    keySid: matching(env, "TWILIO_VOICE_KEY_SID", /^SK[0-9a-f]{32}$/, "an API key SID (SK and 32 hex characters)"),
+    keySecret: secretFile(env, "TWILIO_VOICE_KEY_SECRET_FILE", read),
+    twimlAppSid: matching(env, "TWILIO_TWIML_APP_SID", /^AP[0-9a-f]{32}$/, "a TwiML App SID (AP and 32 hex characters)"),
+  };
+}
+
 /** Reads the VAPID private key (PEM) from the file named in VAPID_PRIVATE_KEY_FILE. */
 export function loadVapidPem(env: NodeJS.ProcessEnv, read: (path: string) => string): string {
   const path = required(env, "VAPID_PRIVATE_KEY_FILE");

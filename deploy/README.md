@@ -260,3 +260,48 @@ After the deploy, on each approved device or browser:
 1. Open the app. Under **Notifications**, press **Turn on notifications** and allow them when the browser asks. On iPhone and iPad, add the app to the Home Screen first and open it from there; Safari only allows notifications that way.
 2. Text the number. The device shows **New text** with nothing else; `select count(*) from app.push_subscriptions` counts one row per device with notifications on.
 3. **Turn off notifications** removes that device's row. Removing a device removes its row too. A browser that drops its subscription is removed the next time a push gets a 404 or 410 from its push service.
+
+## Calls (PHONE-9)
+
+On an approved device, the home page shows **Calls**. Type a number with its country code and press **Call**: the call goes out from `TWILIO_PHONE_NUMBER`, which is the caller ID. A call to the number rings every approved device that has the app open, for 30 seconds; the first to press **Answer** takes it. If none answers, the call ends: there's no voicemail. Each call also sends the **Incoming call** notification, but a browser rings only while the app is open, so tapping the notification doesn't pick up a call that is already ringing.
+
+The browser gets a calling pass from `GET /api/voice/token`. The server signs the pass with a Standard API key; it lasts an hour and the page renews it. The app serves the Twilio Voice SDK itself, turns off the SDK's call-quality reporting to Twilio, and stores nothing about calls; Twilio keeps its own call logs. The SDK fetches its ring and keypad sounds from `sdk.twilio.com`. Twilio's requests to `POST /twilio/voice/outbound` and `POST /twilio/voice/inbound` are signed by the webhook rule for `https://APP_HOST/twilio/` from the texts setup; anything else gets 403.
+
+Before the deploy, as root on the server with the encrypted volume open:
+
+1. **Calling key.** Twilio Console → Settings → Account settings → API keys & auth tokens → Create API key, type **Standard**, name `private-voip calls`. Keep its SID (`SK…`); the secret is shown only once. Paste the SID and the secret when asked:
+
+   ```sh
+   read -rp 'Calling key SID: ' KEY; read -rsp 'Calling key secret: ' SECRET; echo
+   sudo bash -c 'umask 077; cat > /srv/private-voip/secrets/twilio-voice-key-secret' <<<"$SECRET"
+   sudo chown 1000:1000 /srv/private-voip/secrets/twilio-voice-key-secret
+   sudo chmod 400 /srv/private-voip/secrets/twilio-voice-key-secret
+   ```
+
+2. **TwiML App** for outgoing calls, with the same key (replace `AC_SID` and `APP_HOST`):
+
+   ```sh
+   curl -s -X POST "https://api.twilio.com/2010-04-01/Accounts/AC_SID/Applications.json" -u "$KEY:$SECRET" \
+     --data-urlencode FriendlyName=private-voip \
+     --data-urlencode VoiceUrl=https://APP_HOST/twilio/voice/outbound --data-urlencode VoiceMethod=POST \
+     | python3 -c 'import json,sys; print(json.load(sys.stdin)["sid"])'   # AP…: this is TWILIO_TWIML_APP_SID
+   unset SECRET
+   ```
+
+   If it prints nothing, run the `curl` without the `| python3 …` part to see Twilio's error.
+
+3. **Coolify** environment variables:
+
+   | Variable | Value |
+   | --- | --- |
+   | `TWILIO_VOICE_KEY_SID` | the calling key's SID (`SK…`) |
+   | `TWILIO_TWIML_APP_SID` | the TwiML App's SID (`AP…`) |
+
+   The app doesn't start without them and the secret file.
+
+After the deploy:
+
+1. Twilio Console → the number → Voice Configuration → **A call comes in** → Webhook, `https://APP_HOST/twilio/voice/inbound`, HTTP POST.
+2. On an approved device, open the app: **Calls** says **Ready**. Allow the microphone when the browser asks.
+3. Call a phone you have: it rings with `TWILIO_PHONE_NUMBER` as the caller. **Mute** and **Hang up** work.
+4. Call the number from that phone: every open app shows **Incoming call from** the caller's number, with **Answer** and **Decline**. The log shows `twilio_call_inbound` and no number.

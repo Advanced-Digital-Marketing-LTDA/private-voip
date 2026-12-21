@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateKeyPairSync } from "node:crypto";
-import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig, loadVapidPem } from "../src/config.js";
+import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "../src/config.js";
 import { vapidKeyFromPem } from "../src/push.js";
 
 const ok = {
@@ -116,4 +116,28 @@ test("reads the VAPID key from its file, as openssl writes it, and refuses a mis
   assert.throws(() => loadVapidPem({}, read), ConfigError);
   assert.throws(() => loadVapidPem(env, () => { throw new Error("ENOENT"); }), /can't read/);
   assert.throws(() => loadVapidPem(env, () => "a1b2c3\n"), /PEM private key/);
+});
+
+test("reads the calling settings and the voice key's secret from its file, and refuses malformed ones", () => {
+  const env = {
+    TWILIO_VOICE_KEY_SID: `SK${"a".repeat(32)}`,
+    TWILIO_VOICE_KEY_SECRET_FILE: "/run/secrets/voip/twilio-voice-key-secret",
+    TWILIO_TWIML_APP_SID: `AP${"b".repeat(32)}`,
+  };
+  const read = (path: string) => {
+    assert.equal(path, env.TWILIO_VOICE_KEY_SECRET_FILE);
+    return "voice-secret\n";
+  };
+  assert.deepEqual(loadVoiceConfig(env, read), { keySid: env.TWILIO_VOICE_KEY_SID, keySecret: "voice-secret", twimlAppSid: env.TWILIO_TWIML_APP_SID });
+  for (const [name, value] of [
+    ["TWILIO_VOICE_KEY_SID", undefined],
+    ["TWILIO_VOICE_KEY_SID", `AP${"a".repeat(32)}`],
+    ["TWILIO_VOICE_KEY_SID", `SK${"A".repeat(32)}`],
+    ["TWILIO_TWIML_APP_SID", undefined],
+    ["TWILIO_TWIML_APP_SID", `SK${"b".repeat(32)}`],
+    ["TWILIO_VOICE_KEY_SECRET_FILE", undefined],
+  ] as const) {
+    assert.throws(() => loadVoiceConfig({ ...env, [name]: value }, read), ConfigError, `${name}=${String(value)}`);
+  }
+  assert.throws(() => loadVoiceConfig(env, () => "two words"), ConfigError);
 });

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import pg from "pg";
-import { TWILIO } from "./helpers/twilio.js";
+import { TWILIO, VOICE } from "./helpers/twilio.js";
 
 // Runs against the same Postgres server as dbSafety.test.ts (see .github/workflows/infra.yml).
 function env(name: string): string {
@@ -36,6 +36,7 @@ async function freePort(): Promise<number> {
 const secrets = mkdtempSync(join(tmpdir(), "voip-secrets-"));
 writeFileSync(join(secrets, "api"), `${TWILIO.apiKeySecret}\n`);
 writeFileSync(join(secrets, "webhook"), `${TWILIO.webhookKeySecret}\n`);
+writeFileSync(join(secrets, "voice"), `${VOICE.keySecret}\n`);
 writeFileSync(
   join(secrets, "vapid"),
   generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" }),
@@ -55,6 +56,9 @@ async function startApp(port: number): Promise<ChildProcess> {
       TWILIO_WEBHOOK_KEY_ID: TWILIO.webhookKeyId,
       TWILIO_WEBHOOK_KEY_SECRET_FILE: join(secrets, "webhook"),
       VAPID_PRIVATE_KEY_FILE: join(secrets, "vapid"),
+      TWILIO_VOICE_KEY_SID: VOICE.keySid,
+      TWILIO_VOICE_KEY_SECRET_FILE: join(secrets, "voice"),
+      TWILIO_TWIML_APP_SID: VOICE.twimlAppSid,
     },
     stdio: ["ignore", "pipe", "inherit"],
   });

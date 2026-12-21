@@ -123,9 +123,9 @@ test("only the health check, the sign-in pages and steps, and the service worker
   assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
 });
 
-test("only the Twilio text webhook is checked by Twilio signature instead of a session", () => {
+test("only the Twilio text and call webhooks are checked by Twilio signature instead of a session", () => {
   const twilio = app.routes.filter((r) => r.access === "twilio").map((r) => `${r.method} ${r.path}`);
-  assert.deepEqual(twilio, ["POST /twilio/sms"]);
+  assert.deepEqual(twilio, ["POST /twilio/sms", "POST /twilio/voice/outbound", "POST /twilio/voice/inbound"]);
 });
 
 test("only the outbound media link is reached by a held random link instead of a session", () => {

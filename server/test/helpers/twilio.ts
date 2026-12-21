@@ -1,4 +1,4 @@
-import type { TwilioConfig } from "../../src/config.js";
+import type { TwilioConfig, VoiceConfig } from "../../src/config.js";
 import type { Fetch } from "../../src/twilio.js";
 
 /** Made-up Twilio settings for tests; nothing here is a real account or key. */
@@ -9,6 +9,13 @@ export const TWILIO: TwilioConfig = {
   apiKeySecret: "test-api-key-secret",
   webhookKeyId: "webhooks_sharedkey_TEST1234",
   webhookKeySecret: "test-shared-key-secret",
+};
+
+/** Made-up calling settings: a Standard API key and a TwiML App. */
+export const VOICE: VoiceConfig = {
+  keySid: `SK${"3".repeat(32)}`,
+  keySecret: "test-voice-key-secret",
+  twimlAppSid: `AP${"4".repeat(32)}`,
 };
 
 /** For tests that never send a text: any call to Twilio fails the test. */

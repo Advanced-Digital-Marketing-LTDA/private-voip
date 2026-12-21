@@ -13,7 +13,7 @@ import {
   type Session,
 } from "./auth.js";
 import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, requireApprovedDevice, setUpAccount } from "./devices.js";
-import type { TwilioConfig } from "./config.js";
+import type { TwilioConfig, VoiceConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
@@ -34,6 +34,8 @@ import {
   type OutboundFile,
 } from "./texts.js";
 import { MESSAGE_SID, SendError, signatureProblem, type Fetch } from "./twilio.js";
+import { accessToken, CALL_SID, CLIENT_FROM, inboundTwiml, outboundTwiml } from "./voice.js";
+import { VOICE_SCRIPT } from "./voiceClient.js";
 
 export const SESSION_COOKIE = "__Host-session";
 export const FLOW_COOKIE = "__Host-auth-flow";
@@ -184,9 +186,29 @@ const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>
 
 /**
  * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
- * fetches them; `push` tells subscribed browsers that something arrived.
+ * fetches them; `push` tells subscribed browsers that something arrived. `voice` holds the
+ * key that signs the browsers' calling passes and the Twilio Voice SDK's browser bundle.
  */
-export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, fetchFn: Fetch, host: MediaHost, push: Pusher): App {
+export function createApp(
+  db: pg.Pool,
+  rp: RelyingParty,
+  twilio: TwilioConfig,
+  fetchFn: Fetch,
+  host: MediaHost,
+  push: Pusher,
+  voice: { readonly config: VoiceConfig; readonly sdk: string },
+): App {
+  /** Twilio signs the URL as configured; the app's origin plus the path and query it was called with is that URL. */
+  const signedForm = async (req: IncomingMessage): Promise<URLSearchParams> => {
+    const params = await readForm(req);
+    const problem = signatureProblem(twilio, rp.appOrigin + (req.url ?? ""), params, req.headers);
+    if (problem !== null) {
+      console.error(JSON.stringify({ event: "twilio_signature_rejected", reason: problem }));
+      throw new HttpError(403, "not signed by Twilio");
+    }
+    return params;
+  };
+
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
       "set-cookie": [cookie(SESSION_COOKIE, sessionToken, SESSION_TTL_MS), cookie(FLOW_COOKIE, "", 0)],
@@ -446,14 +468,7 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
       path: "/twilio/sms",
       access: "twilio",
       async handle({ req, res }) {
-        const params = await readForm(req);
-        // Twilio signs the URL as configured on the number; the app's origin plus the path
-        // and query it was called with is that URL.
-        const problem = signatureProblem(twilio, rp.appOrigin + (req.url ?? ""), params, req.headers);
-        if (problem !== null) {
-          console.error(JSON.stringify({ event: "twilio_signature_rejected", reason: problem }));
-          throw new HttpError(403, "not signed by Twilio");
-        }
+        const params = await signedForm(req);
         const sid = params.get("MessageSid") ?? "";
         if (params.get("AccountSid") !== twilio.accountSid || params.get("To") !== twilio.phoneNumber) {
           console.error(JSON.stringify({ event: "twilio_text_refused", reason: "not for this account and number" }));
@@ -490,6 +505,73 @@ export function createApp(db: pg.Pool, rp: RelyingParty, twilio: TwilioConfig, f
         send(res, 200, "text/xml", EMPTY_TWIML);
         // After Twilio has its answer: a slow push service never delays the webhook.
         if (result === "stored") void push.notify("text");
+      },
+    },
+    {
+      method: "GET",
+      path: "/voice-sdk.js",
+      access: "session",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", voice.sdk),
+    },
+    {
+      method: "GET",
+      path: "/voice.js",
+      access: "session",
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", VOICE_SCRIPT),
+    },
+    {
+      // A calling pass for this browser, valid for an hour; the page renews it before then.
+      method: "GET",
+      path: "/api/voice/token",
+      access: "session",
+      async handle({ res, session }) {
+        await requireApprovedDevice(db, session!);
+        json(res, 200, { token: accessToken(twilio, voice.config, new Date()) });
+      },
+    },
+    {
+      // The TwiML App's Voice URL: a browser on an approved device is calling a number.
+      method: "POST",
+      path: "/twilio/voice/outbound",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (
+          params.get("AccountSid") !== twilio.accountSid ||
+          params.get("ApplicationSid") !== voice.config.twimlAppSid ||
+          params.get("From") !== CLIENT_FROM
+        ) {
+          console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not from this app's browsers" }));
+          throw new HttpError(403, "not from this app");
+        }
+        const sid = params.get("CallSid") ?? "";
+        if (!CALL_SID.test(sid)) throw new HttpError(400, "CallSid is missing or malformed");
+        const to = params.get("To") ?? "";
+        if (!E164.test(to) || to === twilio.phoneNumber) {
+          console.error(JSON.stringify({ event: "twilio_call_refused", sid, reason: "not a number in E.164 form" }));
+          throw new HttpError(400, "To must be another number in E.164 form");
+        }
+        console.log(JSON.stringify({ event: "twilio_call_outbound", sid }));
+        send(res, 200, "text/xml", outboundTwiml(twilio.phoneNumber, to));
+      },
+    },
+    {
+      // The number's "A call comes in" webhook: ring every open app.
+      method: "POST",
+      path: "/twilio/voice/inbound",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (params.get("AccountSid") !== twilio.accountSid || params.get("To") !== twilio.phoneNumber) {
+          console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not for this account and number" }));
+          throw new HttpError(403, "not for this number");
+        }
+        const sid = params.get("CallSid") ?? "";
+        if (!CALL_SID.test(sid)) throw new HttpError(400, "CallSid is missing or malformed");
+        console.log(JSON.stringify({ event: "twilio_call_inbound", sid }));
+        send(res, 200, "text/xml", inboundTwiml());
+        // After Twilio has its answer, as for texts.
+        void push.notify("call");
       },
     },
   ];
