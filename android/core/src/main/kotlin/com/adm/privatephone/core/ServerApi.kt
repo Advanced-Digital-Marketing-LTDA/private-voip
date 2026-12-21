@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** The server's answer when it refuses a request; the message is the server's own. */
-class ApiException(val status: Int, message: String, cause: Exception? = null) : Exception(message, cause)
+class ApiException(val status: Int, message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** Where the app keeps its session token between runs. */
 interface SessionStore {
@@ -198,7 +198,7 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             val text = (if (ok) connection.inputStream else connection.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
             if (!ok) {
                 if (status == HttpURLConnection.HTTP_UNAUTHORIZED) session.token = null
-                throw ApiException(status, errorMessage(status, text))
+                throw refusal(status, text)
             }
             connection.headerFields.filterKeys { it.equals("Set-Cookie", ignoreCase = true) }.values.flatten().forEach(::keepCookie)
             return readAnswer(status, text, read)
@@ -239,9 +239,9 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
         }
 
         /** The server explains itself as {"error": "..."}; a proxy in front of it answers with a page. */
-        fun errorMessage(status: Int, text: String): String {
+        fun refusal(status: Int, text: String): ApiException {
             val error = runCatching { Json.parseToJsonElement(text).jsonObject.getValue("error").jsonPrimitive.content }
-            return error.getOrElse { "The server answered with an error ($status)." }
+            return ApiException(status, error.getOrElse { "The server answered with an error ($status)." }, error.exceptionOrNull())
         }
     }
 }

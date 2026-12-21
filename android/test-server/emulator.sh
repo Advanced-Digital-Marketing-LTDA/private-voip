@@ -52,3 +52,8 @@ if ! ./gradlew --no-daemon :app:connectedDebugAndroidTest; then
   adb exec-out uiautomator dump /dev/tty > build/failure/screen.xml
   exit 1
 fi
+
+# A run that finds no tests also passes, so count them.
+ran=$(find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -exec cat {} + | grep -c '<testcase ') ||
+  { echo "the emulator ran no tests" >&2; exit 1; }
+echo "$ran end-to-end tests passed on the emulator"

@@ -25,6 +25,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
@@ -267,8 +268,10 @@ class ElsewhereTest {
     }
 
     @Test
-    fun `an error that isn't the server's JSON still names the status`() = elsewhere(503, "down") { api ->
-        assertEquals(503, assertFails<ApiException>("The server answered with an error (503).") { api.keys() }.status)
+    fun `an error that isn't the server's JSON still names the status, and why it couldn't be read`() = elsewhere(503, "down") { api ->
+        val e = assertFails<ApiException>("The server answered with an error (503).") { api.keys() }
+        assertEquals(503, e.status)
+        assertTrue(e.cause is IllegalArgumentException, "cause: ${e.cause}")
     }
 
     @Test
