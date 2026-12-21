@@ -2,15 +2,18 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import pg from "pg";
 import { createApp } from "./app.js";
-import { loadConfig, loadTwilioConfig, loadVapidPem } from "./config.js";
+import { loadConfig, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
 import { mediaHost } from "./mediaHost.js";
 import { pusher, vapidKeyFromPem } from "./push.js";
 import { startCatchUp } from "./texts.js";
+import { loadVoiceSdk } from "./voice.js";
 
 const config = loadConfig(process.env);
 const twilio = loadTwilioConfig(process.env, (path) => readFileSync(path, "utf8"));
 const vapid = vapidKeyFromPem(loadVapidPem(process.env, (path) => readFileSync(path, "utf8")));
+const voice = loadVoiceConfig(process.env, (path) => readFileSync(path, "utf8"));
+const voiceSdk = loadVoiceSdk();
 
 const problems = await findUnsafeDatabaseUser(config.databaseUrl);
 if (problems.length > 0) {
@@ -32,7 +35,7 @@ pool.on("error", (err) => {
 const host = mediaHost();
 // Web Push to subscribed browsers, with no content: only "a text" or "a call" came in.
 const push = pusher(pool, vapid, config.appOrigin, fetch);
-const app = createApp(pool, config, twilio, fetch, host, push);
+const app = createApp(pool, config, twilio, fetch, host, push, voice, voiceSdk);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {

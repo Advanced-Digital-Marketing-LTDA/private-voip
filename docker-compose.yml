@@ -91,6 +91,10 @@ services:
       TWILIO_WEBHOOK_KEY_SECRET_FILE: /run/secrets/voip/twilio-webhook-key-secret
       # Web Push: the app's VAPID private key (PEM), a file on the encrypted volume.
       VAPID_PRIVATE_KEY_FILE: /run/secrets/voip/vapid-private-key
+      # Browser calls: a Standard API key signs the calling passes; outgoing calls go through the TwiML App.
+      TWILIO_VOICE_KEY_SID: ${TWILIO_VOICE_KEY_SID}
+      TWILIO_VOICE_KEY_SECRET_FILE: /run/secrets/voip/twilio-voice-key-secret
+      TWILIO_TWIML_APP_SID: ${TWILIO_TWIML_APP_SID}
     volumes:
       - /srv/private-voip/secrets:/run/secrets/voip:ro
     networks:

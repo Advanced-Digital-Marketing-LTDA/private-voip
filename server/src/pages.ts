@@ -1,4 +1,5 @@
-// The sign-in pages. Plain HTML plus one same-origin script, no third-party code.
+// The sign-in pages. Plain HTML plus same-origin scripts; the only third-party code is the
+// Twilio Voice SDK on the home page, served from this app.
 // They decode options with the browser's own PublicKeyCredential.parse...FromJSON and
 // encode the answer themselves: credential.toJSON() fails on some phones (Vanadium on
 // GrapheneOS: "could not get authenticatorData"), and the server needs only the raw fields.
@@ -92,8 +93,25 @@ export function homePage(label: string): string {
 <p id="push-status" role="status"></p>
 <button id="push-on" type="button" hidden>Turn on notifications</button>
 <button id="push-off" type="button" hidden>Turn off notifications</button>
+</section>
+<section id="calls" hidden>
+<h2>Calls</h2>
+<p id="call-status" role="status"></p>
+<form id="call-form" hidden>
+<label>Number <input id="call-to" type="tel" autocomplete="off" placeholder="+15551234567" required></label>
+<button id="call-go" type="submit">Call</button>
+</form>
+<div id="call-incoming" hidden>
+<p>Incoming call from <strong id="call-from"></strong></p>
+<button id="call-answer" type="button">Answer</button>
+<button id="call-decline" type="button">Decline</button>
+</div>
+<div id="call-active" hidden>
+<button id="call-hangup" type="button">Hang up</button>
+<button id="call-mute" type="button">Mute</button>
+</div>
 </section>`,
-    ["/auth.js", "/keys.js", "/messages.js", "/push.js"],
+    ["/auth.js", "/keys.js", "/messages.js", "/push.js", "/voice-sdk.js", "/voice.js"],
   );
 }
 

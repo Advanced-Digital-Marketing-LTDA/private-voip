@@ -9,7 +9,7 @@ import type { Pusher } from "../../src/push.js";
 import type { Fetch } from "../../src/twilio.js";
 import { env } from "./env.js";
 import { recordPushes } from "./push.js";
-import { TWILIO } from "./twilio.js";
+import { TWILIO, VOICE } from "./twilio.js";
 
 export const ORIGIN = "https://phone.example.com";
 export const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
@@ -22,7 +22,7 @@ export async function serveApp(
   push: Pusher = recordPushes(),
 ): Promise<{ app: App; server: Server; base: string; host: MediaHost }> {
   await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, RP, TWILIO, twilioFetch, host, push);
+  const app = createApp(pool, RP, TWILIO, twilioFetch, host, push, VOICE, "/* voice sdk */");
   const server = createServer((req, res) => app.handle(req, res));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
