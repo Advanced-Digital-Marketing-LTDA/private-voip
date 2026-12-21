@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, webcrypto } from "node:crypto";
 import type { Server } from "node:http";
-import { after, afterEach, before, beforeEach, mock, test } from "node:test";
+import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vitest";
 import pg from "pg";
 import { mediaHost } from "../src/mediaHost.js";
 import { open } from "../src/sealed.js";
@@ -26,11 +26,11 @@ const pushes = recordPushes();
 
 const sid = (n: number, prefix = "SM") => `${prefix}${n.toString(16).padStart(32, "0")}`;
 
-before(async () => {
+beforeAll(async () => {
   ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init), mediaHost(), pushes));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();
@@ -55,7 +55,9 @@ beforeEach(async () => {
   pushes.kinds.length = 0;
 });
 
-afterEach(() => mock.restoreAll());
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function textParams(overrides: Record<string, string> = {}): Record<string, string> {
   return {
@@ -252,8 +254,8 @@ test("a file that fails to download or delete is retried later, never stored twi
     if (method === "DELETE" && url.includes(mediaSid(1)) && deleteFailures-- > 0) return 503;
     return null;
   };
-  mock.method(console, "error", () => {});
-  mock.method(console, "log", () => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
   appTwilio = twilioMedia({ files: twilioFiles, fail }).fetch;
   assert.equal((await postText(mmsParams(mms, files))).status, 200);
   assert.equal((await rows()).length, 1);
@@ -296,7 +298,7 @@ test("a file larger than the limit is refused while it downloads, even without a
     });
     return new Response(body, { status: 200 });
   };
-  mock.method(console, "error", () => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), fetchFn), { cleared: 0, waiting: 0, failed: 1 });
   assert.ok(pulled <= MAX_MEDIA_BYTES + 4 * chunk.length, `read ${pulled} bytes`);
   assert.deepEqual(await mediaRows(mms), []);
@@ -323,7 +325,7 @@ test("without an account key no file is fetched, and the text waits", async () =
   const mms = sid(7, "MM");
   await catchUp(pool, TWILIO, fakeTwilioList([{ messages: [twilioMessage({ sid: mms, media: "1" })] }]).fetch);
   await admin.query("truncate app.account_key cascade");
-  mock.method(console, "error", () => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const twilio = twilioMedia({ files: { [mms]: [fakeFile(1, "image/png")] } });
   assert.deepEqual(await syncMedia(pool, TWILIO, mediaHost(), twilio.fetch), { cleared: 0, waiting: 0, failed: 1 });
   assert.deepEqual(twilio.calls, []);
@@ -428,7 +430,7 @@ test("plaintext never reaches the database or the logs", async () => {
   const from = "+15559871234";
   const logged: string[] = [];
   for (const method of ["log", "error", "warn", "info"] as const) {
-    mock.method(console, method, (...args: unknown[]) => logged.push(args.map(String).join(" ")));
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => logged.push(args.map(String).join(" ")));
   }
   assert.equal((await postText(textParams({ Body: `door code ${marker}`, From: from }))).status, 200);
   const listed = twilioMessage({ sid: sid(9), body: `catch-up ${marker}`, from });
@@ -617,7 +619,7 @@ test("the scheduled catch-up runs at once and never starts a run while one is st
     await blocked;
     return new Response(JSON.stringify({ messages: [], next_page_uri: null }), { status: 200 });
   };
-  mock.method(console, "log", () => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
   const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fetchFn, recordPushes(), 20);
   try {
     await new Promise((r) => setTimeout(r, 200));
@@ -640,14 +642,14 @@ test("a newly stored text pushes once; a replay, a forged webhook or a text that
   assert.equal((await postText(textParams())).status, 200);
   assert.equal((await postText(textParams({ MessageSid: sid(2) }), { secret: "wrong" })).status, 403);
   await admin.query("truncate app.account_key cascade");
-  mock.method(console, "error", () => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   assert.equal((await postText(textParams({ MessageSid: sid(3) }))).status, 503);
   assert.deepEqual(pushes.kinds, ["text"]);
 });
 
 test("a scheduled catch-up that stores texts pushes once, and one that stores none pushes nothing", async () => {
-  mock.method(console, "log", () => {});
-  mock.method(console, "error", () => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const run = async (messages: ReturnType<typeof twilioMessage>[]) => {
     const recorded = recordPushes();
     const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fakeTwilioList([{ messages }]).fetch, recorded, 60_000);
@@ -660,8 +662,8 @@ test("a scheduled catch-up that stores texts pushes once, and one that stores no
 });
 
 test("a scheduled catch-up that stores a text and then fails still pushes, and the next run doesn't push it again", async () => {
-  mock.method(console, "log", () => {});
-  mock.method(console, "error", () => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const run = async (pages: Parameters<typeof fakeTwilioList>[0]) => {
     const recorded = recordPushes();
     const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fakeTwilioList(pages).fetch, recorded, 60_000);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import type { Server } from "node:http";
 import { runInNewContext } from "node:vm";
-import { after, before, beforeEach, test } from "node:test";
+import { afterAll, beforeAll, beforeEach, test } from "vitest";
 import pg from "pg";
 import { KEYS_SCRIPT } from "../src/keysClient.js";
 import { MESSAGES_SCRIPT } from "../src/messagesClient.js";
@@ -51,11 +51,11 @@ const fakeTwilio: Fetch = async (url, init) => {
 };
 const accepted = (n: number) => () => new Response(JSON.stringify({ sid: sid(n), status: "queued" }), { status: 201 });
 
-before(async () => {
+beforeAll(async () => {
   ({ server, base, host } = await serveApp(pool, fakeTwilio));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();

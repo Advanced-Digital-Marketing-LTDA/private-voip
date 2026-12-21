@@ -1,0 +1,157 @@
+import { expect, test } from "@playwright/test";
+import { ACCOUNT_SID, enroll, FAKE_PUSH_SERVICE, newDevice, PHONE_NUMBER, signedPost, type Device } from "./app.js";
+
+// One account, used by every step in order: the first device sets up encryption, the
+// others are approved by it or by the recovery key.
+test.describe.configure({ mode: "serial" });
+
+const SENDER = "+15005550001";
+const hex32 = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+let first: Device;
+let recoveryKey = "";
+let textBody = "";
+
+const opened: Device[] = [];
+const open = async (browser: Parameters<typeof newDevice>[0]) => {
+  const device = await newDevice(browser);
+  opened.push(device);
+  return device;
+};
+
+test.afterEach(() => {
+  for (const device of opened) expect(device.unexpected).toEqual([]);
+});
+
+test.afterAll(async () => {
+  for (const device of opened) await device.context.close();
+});
+
+test("a new passkey signs in to the home page, and every other route needs a session", async ({ browser, request }) => {
+  expect((await request.get("/api/session")).status()).toBe(401);
+  expect((await request.get("/")).status()).toBe(401);
+  first = await open(browser);
+  await first.context.addInitScript(FAKE_PUSH_SERVICE);
+  await first.context.grantPermissions(["notifications"]);
+  await enroll(first.page, "Laptop");
+  const session = await first.page.request.get("/api/session");
+  expect(session.status()).toBe(200);
+  expect((await session.json()).passkey).toBe("Laptop");
+});
+
+test("a text that comes in before encryption is set up isn't stored", async ({ request }) => {
+  const res = await signedPost(request, "/twilio/sms", { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, MessageSid: `SM${hex32()}`, Body: "early" });
+  expect(res.status()).toBe(503);
+});
+
+test("setting up encryption needs the recovery key typed back, and then this device can read the history", async () => {
+  const { page } = first;
+  await page.locator("#setup-start").click();
+  recoveryKey = (await page.locator("#recovery-text").textContent()) ?? "";
+  expect(recoveryKey).toMatch(/^([0-9A-HJKMNP-TV-Z]{4}-){13}[0-9A-HJKMNP-TV-Z]$/);
+  await page.locator("#recovery-confirm").fill(recoveryKey.replace(/.$/, (c) => (c === "0" ? "1" : "0")));
+  await page.locator("#setup-finish").click();
+  await expect(page.locator("#keys-error")).not.toBeEmpty();
+  expect((await (await page.request.get("/api/keys")).json()).setUp).toBe(false);
+  await page.locator("#recovery-confirm").fill(recoveryKey);
+  await page.locator("#setup-finish").click();
+  await expect(page.locator("#keys-status")).toHaveText("This device can read your history.");
+  await expect(page.locator("#messages")).toBeVisible();
+});
+
+test("notifications turn on and off for this browser, and the server takes each change", async () => {
+  const { page } = first;
+  await expect(page.locator("#push-on")).toBeVisible();
+  const subscribed = page.waitForResponse((r) => r.url().endsWith("/api/push/subscribe"));
+  await page.locator("#push-on").click();
+  expect((await subscribed).status()).toBe(200);
+  await expect(page.locator("#push-off")).toBeVisible();
+  await expect(page.locator("#push-on")).toBeHidden();
+  const unsubscribed = page.waitForResponse((r) => r.url().endsWith("/api/push/unsubscribe"));
+  await page.locator("#push-off").click();
+  expect((await unsubscribed).status()).toBe(200);
+  await expect(page.locator("#push-on")).toBeVisible();
+});
+
+test("a signed incoming text opens in the browser, and an unsigned one is refused", async ({ request }) => {
+  textBody = `Hello ${hex32()}`;
+  const unsigned = await request.post("/twilio/sms", { form: { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, MessageSid: `SM${hex32()}`, Body: "forged" } });
+  expect(unsigned.status()).toBe(403);
+  const forged = await signedPost(request, "/twilio/sms", { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, MessageSid: `SM${hex32()}`, Body: "forged" }, "not the key");
+  expect(forged.status()).toBe(403);
+  const signed = await signedPost(request, "/twilio/sms", { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, MessageSid: `SM${hex32()}`, Body: textBody });
+  expect(signed.status()).toBe(200);
+  const { page } = first;
+  await page.locator("#messages-refresh").click();
+  await page.locator("#convo-list button", { hasText: SENDER }).click();
+  await expect(page.locator("#thread")).toContainText(textBody);
+  await expect(page.locator("#thread")).not.toContainText("forged");
+  await expect(page.locator("#thread")).not.toContainText("early");
+});
+
+test("signing out ends the session, and the passkey signs back in", async () => {
+  const { page } = first;
+  await page.locator("#go").click();
+  await page.waitForURL(/\/login$/);
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+  await page.locator("#go").click();
+  await page.waitForURL(/\/$/);
+  await expect(page.locator("#keys-status")).toHaveText("This device can read your history.");
+});
+
+test("a second device waits for approval, gets no calling pass until then, and reads the history once the first device approves its code", async ({ browser }) => {
+  const second = await open(browser);
+  {
+    await enroll(second.page, "Phone");
+    await expect(second.page.locator("#keys-status")).toHaveText("This device can't read your history yet.");
+    const code = (await second.page.locator("#my-code").textContent()) ?? "";
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+    expect((await second.page.request.get("/api/voice/token")).status()).toBe(403);
+    expect((await second.page.request.get("/api/messages")).status()).toBe(403);
+
+    await first.page.reload();
+    const waiting = first.page.locator("#pending-list li", { hasText: code });
+    await expect(waiting).toHaveCount(1);
+    first.page.removeAllListeners("dialog");
+    first.page.once("dialog", (dialog) => {
+      expect([dialog.type(), dialog.message()]).toEqual(["confirm", `Approve only if the other device shows the code ${code}. Approve it?`]);
+      void dialog.accept();
+    });
+    await waiting.getByRole("button", { name: "Approve" }).click();
+    await expect(first.page.locator("#pending-list")).toHaveText("No devices are waiting.");
+
+    await second.page.locator("#pending-refresh").click();
+    await expect(second.page.locator("#keys-status")).toHaveText("This device can read your history.");
+    expect((await second.page.request.get("/api/voice/token")).status()).toBe(200);
+    // With its calling pass, the page's Voice SDK tries to reach Twilio (refused here).
+    await expect.poll(() => second.twilio.some((url) => url.startsWith("wss://"))).toBe(true);
+    await second.page.locator("#convo-list button", { hasText: SENDER }).click();
+    await expect(second.page.locator("#thread")).toContainText(textBody);
+  }
+});
+
+test("a device approved with the recovery key reads the history; a wrong key is refused", async ({ browser }) => {
+  const third = await open(browser);
+  {
+    await enroll(third.page, "Tablet");
+    await expect(third.page.locator("#keys-pending")).toBeVisible();
+    await third.page.locator("#recovery-input").fill("0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0");
+    await third.page.locator("#recover-go").click();
+    await expect(third.page.locator("#keys-error")).not.toBeEmpty();
+    expect((await third.page.request.get("/api/messages")).status()).toBe(403);
+    await third.page.locator("#recovery-input").fill(recoveryKey);
+    await third.page.locator("#recover-go").click();
+    await expect(third.page.locator("#keys-status")).toHaveText("This device can read your history.");
+    await third.page.locator("#convo-list button", { hasText: SENDER }).click();
+    await expect(third.page.locator("#thread")).toContainText(textBody);
+  }
+});
+
+test("a signed incoming call is put through to the browsers' calling identity, and an unsigned one is refused", async ({ request }) => {
+  const fields = { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, CallSid: `CA${hex32()}` };
+  expect((await request.post("/twilio/voice/inbound", { form: fields })).status()).toBe(403);
+  const res = await signedPost(request, "/twilio/voice/inbound", fields);
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toContain("text/xml");
+  expect(await res.text()).toMatch(/<Dial[^>]*><Client><Identity>phone<\/Identity><\/Client><\/Dial>/);
+});

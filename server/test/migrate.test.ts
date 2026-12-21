@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { afterAll, test } from "vitest";
 import pg from "pg";
 import { findUnsafeDatabaseUser } from "../src/dbSafety.js";
 import { migrate } from "../src/migrate.js";
@@ -9,7 +9,7 @@ import { env } from "./helpers/env.js";
 const ownerUrl = env("TEST_OWNER_URL");
 const appUrl = env("TEST_APP_URL");
 const app = new pg.Pool({ connectionString: appUrl });
-after(() => app.end());
+afterAll(() => app.end());
 
 test("migrations apply once; a second run changes nothing", async () => {
   await migrate(ownerUrl);

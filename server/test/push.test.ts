@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes, verify } from "node:crypto";
 import type { Server } from "node:http";
-import { after, afterEach, before, beforeEach, mock, test } from "node:test";
+import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vitest";
+import * as fc from "fast-check";
 import pg from "pg";
 import {
   encryptPayload,
   isPushEndpoint,
+  parseSubscription,
+  SubscriptionError,
   pusher,
   vapidAuthorization,
   vapidKeyFromPem,
@@ -22,11 +25,11 @@ const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
 let server: Server;
 let base: string;
 
-before(async () => {
+beforeAll(async () => {
   ({ server, base } = await serveApp(pool, NO_TWILIO));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();
@@ -36,7 +39,9 @@ beforeEach(async () => {
   await admin.query("truncate app.passkeys, app.sessions, app.devices, app.push_subscriptions cascade");
 });
 
-afterEach(() => mock.restoreAll());
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const u = (s: string) => Buffer.from(s, "base64url");
 
@@ -83,14 +88,82 @@ test("encryption matches the example in RFC 8291 appendix A", () => {
   );
 });
 
-test("any payload a browser decrypts is exactly what was encrypted, with fresh keys each time", () => {
-  for (let i = 0; i < 20; i++) {
-    const b = browser();
-    const plaintext = randomBytes(i * 37);
-    const first = encryptPayload(plaintext, b.p256dh, b.auth);
-    assert.deepEqual(decrypt(first, b.ecdh, b.auth), plaintext);
-    assert.notDeepEqual(encryptPayload(plaintext, b.p256dh, b.auth).subarray(0, 86), first.subarray(0, 86));
-  }
+test("any payload a browser decrypts is exactly what was encrypted, with fresh keys each time", async () => {
+  await fc.assert(
+    fc.property(fc.uint8Array({ maxLength: 3000 }), (bytes) => {
+      const b = browser();
+      const plaintext = Buffer.from(bytes);
+      const first = encryptPayload(plaintext, b.p256dh, b.auth);
+      assert.deepEqual(decrypt(first, b.ecdh, b.auth), plaintext);
+      assert.notDeepEqual(encryptPayload(plaintext, b.p256dh, b.auth).subarray(0, 86), first.subarray(0, 86));
+    }),
+    { numRuns: 50 },
+  );
+});
+
+const PUSH_HOSTS = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns2-par02p.notify.windows.com"];
+// Paths of any length up to past the 2048-character limit on an endpoint.
+const path = fc.oneof(fc.webPath(), fc.string({ minLength: 1990, maxLength: 2060, unit: fc.constantFrom("a", "/", "-", "_") }).map((p) => `/${p}`));
+
+test("any https address on a known push host is a push endpoint, up to the length limit", async () => {
+  await fc.assert(
+    fc.property(fc.constantFrom(...PUSH_HOSTS), path, (host, p) => {
+      const value = `https://${host}${p}`;
+      assert.equal(isPushEndpoint(value), value.length <= 2048);
+    }),
+  );
+});
+
+/** A host that isn't a push host, and that no push host becomes by having it appended. */
+const notPushHost = (d: string) => !PUSH_HOSTS.includes(d) && d !== "notify.windows.com" && !d.endsWith(".notify.windows.com");
+
+test("the other hosts the next property draws exclude every Windows push host, the bare domain included", () => {
+  for (const d of ["notify.windows.com", "wns2-par02p.notify.windows.com", "fcm.googleapis.com"]) assert.equal(notPushHost(d), false, d);
+  assert.equal(notPushHost("example.com"), true);
+});
+
+test("an address on any other host, scheme, port or with credentials is never a push endpoint", async () => {
+  const other = fc.domain().filter(notPushHost);
+  await fc.assert(
+    fc.property(
+      fc.oneof(
+        fc.tuple(other, path).map(([h, p]) => `https://${h}${p}`),
+        fc.tuple(fc.constantFrom(...PUSH_HOSTS), path).map(([h, p]) => `http://${h}${p}`),
+        fc.tuple(fc.constantFrom(...PUSH_HOSTS), fc.integer({ min: 1, max: 65535 }).filter((n) => n !== 443), path).map(([h, n, p]) => `https://${h}:${n}${p}`),
+        fc.tuple(fc.constantFrom(...PUSH_HOSTS), fc.webSegment({ size: "small" }).filter((x) => x.length > 0), path).map(([h, c, p]) => `https://${c}@${h}${p}`),
+        fc.tuple(fc.constantFrom(...PUSH_HOSTS), other).map(([h, o]) => `https://${h}.${o}/`),
+      ),
+      (value) => assert.equal(isPushEndpoint(value), false),
+    ),
+  );
+});
+
+test("a subscription is accepted only with a 65-byte P-256 key and a 16-byte base64url secret, and keeps them exactly", async () => {
+  const b = browser();
+  // 65 bytes in the uncompressed-point form, but not on the curve.
+  const offCurve = Buffer.concat([Buffer.of(4), Buffer.alloc(64, 1)]);
+  const key = fc.oneof(
+    fc.constant({ text: b.p256dh.toString("base64url"), valid: true }),
+    fc.constant({ text: offCurve.toString("base64url"), valid: false }),
+    // Random bytes are a point on the curve about once in 2^256 tries.
+    fc.uint8Array({ maxLength: 80 }).map((x) => ({ text: Buffer.from(x).toString("base64url"), valid: false })),
+  );
+  const secret = fc.oneof(
+    fc.uint8Array({ minLength: 16, maxLength: 16 }).map((x) => ({ text: Buffer.from(x).toString("base64url"), valid: true })),
+    fc.uint8Array({ maxLength: 40 }).filter((x) => x.length !== 16).map((x) => ({ text: Buffer.from(x).toString("base64url"), valid: false })),
+    fc.uint8Array({ minLength: 16, maxLength: 16 }).map((x) => ({ text: Buffer.from(x).toString("base64"), valid: false })).filter((x) => /[+/=]/.test(x.text)),
+  );
+  await fc.assert(
+    fc.property(key, secret, (k, a) => {
+      const input = { endpoint: FCM, keys: { p256dh: k.text, auth: a.text } };
+      if (k.valid && a.valid) {
+        const sub = parseSubscription(input);
+        assert.deepEqual([sub.endpoint, sub.p256dh, sub.auth], [FCM, Buffer.from(k.text, "base64url"), Buffer.from(a.text, "base64url")]);
+      } else {
+        assert.throws(() => parseSubscription(input), SubscriptionError);
+      }
+    }),
+  );
 });
 
 test("the VAPID header is a JWT for the push service's origin, signed with the key it names", () => {
@@ -257,7 +330,7 @@ async function subscribeDirect(endpoint: string) {
 }
 
 test("a push reaches every browser and holds only its kind, never a sender, number or body", async () => {
-  mock.method(console, "log", () => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
   const key = newVapidKey();
   const browsers = new Map([
     [`${FCM}/one`, await subscribeDirect(`${FCM}/one`)],
@@ -285,8 +358,8 @@ test("a push reaches every browser and holds only its kind, never a sender, numb
 });
 
 test("a subscription the push service says is gone is deleted; other failures keep it and never throw", async () => {
-  mock.method(console, "log", () => {});
-  const errors = mock.method(console, "error", () => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   await subscribeDirect(`${FCM}/gone404`);
   await subscribeDirect(`${FCM}/gone410`);
   await subscribeDirect(`${FCM}/busy`);
@@ -296,5 +369,5 @@ test("a subscription the push service says is gone is deleted; other failures ke
   );
   await pusher(pool, newVapidKey(), ORIGIN, service.fetchFn).notify("text");
   assert.deepEqual((await stored()).map((r) => r.endpoint), [`${FCM}/busy`, `${FCM}/down`]);
-  assert.equal(errors.mock.callCount(), 2);
+  assert.equal(errors.mock.calls.length, 2);
 });

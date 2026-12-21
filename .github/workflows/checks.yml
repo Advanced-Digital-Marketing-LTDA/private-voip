@@ -1,0 +1,178 @@
+name: checks
+
+on:
+  pull_request:
+    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+  push:
+    branches: [main]
+    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Make throwaway passwords for this run
+        run: |
+          for name in ADMIN_PW APP_PW OWNER_PW; do
+            pw=$(openssl rand -hex 16)
+            echo "$name=$pw" >> "$GITHUB_ENV"
+          done
+
+      - name: Start Postgres with the real init script, and a second one that trusts every login
+        run: |
+          docker build -t voip-postgres deploy/postgres
+          docker run -d --name pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_PASSWORD="$ADMIN_PW" -e POSTGRES_DB=voip \
+            -e VOIP_OWNER_PASSWORD="$OWNER_PW" -e VOIP_APP_PASSWORD="$APP_PW" voip-postgres
+          docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
+          for c in pg pgtrust; do
+            timeout 90 sh -c "until docker exec $c pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+          done
+
+      - name: Set the test database addresses
+        run: |
+          echo "TEST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_APP_URL=postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_OWNER_URL=postgres://voip_owner:$OWNER_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_TRUST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55433/postgres" >> "$GITHUB_ENV"
+
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: server
+      - name: Mutation test changed files (at least 80%)
+        if: github.event_name == 'pull_request'
+        working-directory: server
+        run: npm run test:mutation:changed -- origin/${{ github.base_ref }}
+      - name: Mutation test all files
+        if: github.event_name == 'push'
+        working-directory: server
+        run: npm run test:mutation
+      - name: Upload the mutation report
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: mutation-report
+          path: server/reports/mutation
+          retention-days: 14
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Passkeys refuse an IP address as the site, so the browser and the app both use localhost.
+      APP_URL: http://localhost:3000
+      E2E_APP_CONTAINER: app
+      TWILIO_ACCOUNT_SID: AC11111111111111111111111111111111
+      TWILIO_PHONE_NUMBER: "+15005550006"
+      TWILIO_WEBHOOK_KEY_ID: webhooks_sharedkey_E2E
+      E2E_WEBHOOK_KEY_SECRET_FILE: ${{ github.workspace }}/e2e-secrets/twilio-webhook-key-secret
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Build the images Coolify builds
+        run: |
+          docker build -t voip-postgres deploy/postgres
+          docker build -t voip-app server
+
+      - name: Start Postgres and migrate as voip_owner
+        run: |
+          admin=$(openssl rand -hex 16); owner=$(openssl rand -hex 16); app=$(openssl rand -hex 16)
+          printf 'APP_DATABASE_URL=postgres://%s:%s@127.0.0.1:55432/voip\n' voip_app "$app" >> "$GITHUB_ENV"
+          docker run -d --name pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD="$admin" -e POSTGRES_DB=voip \
+            -e VOIP_OWNER_PASSWORD="$owner" -e VOIP_APP_PASSWORD="$app" voip-postgres
+          timeout 90 sh -c "until docker exec pg pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+          migration_url=$(printf 'postgres://%s:%s@127.0.0.1:55432/voip' voip_owner "$owner")
+          docker run --rm --network host -e MIGRATION_DATABASE_URL="$migration_url" voip-app node dist/src/bin/migrate.js
+
+      - name: Make made-up Twilio settings; the secrets are files, as on the server
+        run: |
+          mkdir e2e-secrets
+          for f in twilio-api-key-secret twilio-webhook-key-secret twilio-voice-key-secret; do openssl rand -hex 16 > "e2e-secrets/$f"; done
+          openssl ecparam -name prime256v1 -genkey -noout -out e2e-secrets/vapid-private-key
+          chmod 644 e2e-secrets/*
+          cat > e2e.env <<ENV
+          TWILIO_ACCOUNT_SID=$TWILIO_ACCOUNT_SID
+          TWILIO_PHONE_NUMBER=$TWILIO_PHONE_NUMBER
+          TWILIO_API_KEY_SID=SK22222222222222222222222222222222
+          TWILIO_API_KEY_SECRET_FILE=/run/secrets/voip/twilio-api-key-secret
+          TWILIO_WEBHOOK_KEY_ID=$TWILIO_WEBHOOK_KEY_ID
+          TWILIO_WEBHOOK_KEY_SECRET_FILE=/run/secrets/voip/twilio-webhook-key-secret
+          VAPID_PRIVATE_KEY_FILE=/run/secrets/voip/vapid-private-key
+          TWILIO_VOICE_KEY_SID=SK33333333333333333333333333333333
+          TWILIO_VOICE_KEY_SECRET_FILE=/run/secrets/voip/twilio-voice-key-secret
+          TWILIO_TWIML_APP_SID=AP44444444444444444444444444444444
+          ENV
+
+      - name: The app refuses to start without a setting, with an unreadable secret file, or with no database
+        run: |
+          run() {
+            set +e
+            timeout 30 docker run --rm --network host -e PORT=3001 -e APP_ORIGIN=http://localhost:3001 \
+              -v "$PWD/e2e-secrets:/run/secrets/voip:ro" "$@" voip-app > startup.log 2>&1
+            code=$?
+            set -e
+            cat startup.log
+            if [ "$code" = 0 ] || [ "$code" = 124 ]; then echo "the app did not exit with an error (status $code)" >&2; exit 1; fi
+          }
+          grep -v '^TWILIO_WEBHOOK_KEY_SECRET_FILE=' e2e.env > missing.env
+          ! grep -q '^TWILIO_WEBHOOK_KEY_SECRET_FILE=' missing.env
+          run --env-file missing.env -e DATABASE_URL="$APP_DATABASE_URL"
+          grep -q 'ConfigError: TWILIO_WEBHOOK_KEY_SECRET_FILE is required' startup.log
+          sed 's#twilio-webhook-key-secret$#not-there#' e2e.env > unreadable.env
+          grep -q '^TWILIO_WEBHOOK_KEY_SECRET_FILE=/run/secrets/voip/not-there$' unreadable.env
+          run --env-file unreadable.env -e DATABASE_URL="$APP_DATABASE_URL"
+          grep -q "ConfigError: TWILIO_WEBHOOK_KEY_SECRET_FILE: can't read /run/secrets/voip/not-there" startup.log
+          # Port 1 refuses every connection.
+          run --env-file e2e.env -e DATABASE_URL="$(printf 'postgres://%s:%s@127.0.0.1:1/voip' voip_app x)"
+          grep -q 'ECONNREFUSED' startup.log
+
+      - name: Start the app as voip_app
+        run: |
+          docker run -d --name "$E2E_APP_CONTAINER" --network host -e PORT=3000 -e APP_ORIGIN="$APP_URL" --env-file e2e.env \
+            -v "$PWD/e2e-secrets:/run/secrets/voip:ro" -e DATABASE_URL="$APP_DATABASE_URL" voip-app
+          timeout 30 sh -c 'until curl -fsS http://127.0.0.1:3000/healthz; do sleep 1; done'
+
+      - name: End-to-end tests in Chromium
+        working-directory: e2e
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+          npx --no-install playwright test
+
+      - name: Upload the E2E report
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-report
+          path: |
+            e2e/reports/e2e
+            e2e/test-results
+          retention-days: 14
+      - name: App logs
+        if: always()
+        run: docker logs "$E2E_APP_CONTAINER" || true

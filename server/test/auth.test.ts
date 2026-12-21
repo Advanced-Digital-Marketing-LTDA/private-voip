@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
-import { after, before, beforeEach, mock, test } from "node:test";
+import { afterAll, beforeAll, beforeEach, test, vi } from "vitest";
 import pg from "pg";
 import { FLOW_COOKIE, SESSION_COOKIE, type App } from "../src/app.js";
 import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/auth.js";
@@ -23,11 +23,11 @@ let app: App;
 let server: Server;
 let base: string;
 
-before(async () => {
+beforeAll(async () => {
   ({ app, server, base } = await serveApp(pool, NO_TWILIO));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();
@@ -322,11 +322,11 @@ test("a login flow cookie that was changed, or has expired, is refused", async (
   other.cookies.set(FLOW_COOKIE, later);
   assert.equal((await other.post("/api/auth/login/verify", { response: answer })).status, 400);
 
-  mock.timers.enable({ apis: ["Date"], now: Date.now() + FLOW_TTL_MS + 1000 });
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + FLOW_TTL_MS + 1000 });
   try {
     assert.equal((await browser.post("/api/auth/login/verify", { response: answer })).status, 400);
   } finally {
-    mock.timers.reset();
+    vi.useRealTimers();
   }
   assert.equal(browser.cookies.has(SESSION_COOKIE), false);
   assert.equal(other.cookies.has(SESSION_COOKIE), false);
@@ -354,7 +354,7 @@ test("starts racing on one enrollment link still stop at the cap", async () => {
 });
 
 test("the enroll command prints a one-time link that adds a passkey", async () => {
-  const script = fileURLToPath(new URL("../src/bin/enroll.js", import.meta.url));
+  const script = fileURLToPath(new URL("../dist/src/bin/enroll.js", import.meta.url));
   const { stdout } = await promisify(execFile)(process.execPath, [script], {
     env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN },
   });

@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, test } from "node:test";
+import { afterAll, test } from "vitest";
 import pg from "pg";
 import { TWILIO, VOICE } from "./helpers/twilio.js";
 
@@ -20,7 +20,7 @@ function env(name: string): string {
 
 const adminUrl = env("TEST_ADMIN_URL");
 const appUrl = env("TEST_APP_URL");
-const mainPath = fileURLToPath(new URL("../src/main.js", import.meta.url));
+const mainPath = fileURLToPath(new URL("../dist/src/main.js", import.meta.url));
 
 async function freePort(): Promise<number> {
   const s = createServer();
@@ -74,7 +74,7 @@ async function startApp(port: number): Promise<ChildProcess> {
 }
 
 let app: ChildProcess | undefined;
-after(() => {
+afterAll(() => {
   app?.kill("SIGKILL");
   rmSync(secrets, { recursive: true, force: true });
 });

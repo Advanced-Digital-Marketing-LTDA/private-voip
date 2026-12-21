@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { afterAll, beforeAll, describe, test } from "vitest";
 import pg from "pg";
 import { findUnsafeDatabaseUser } from "../src/dbSafety.js";
 
@@ -37,12 +37,12 @@ async function run(url: string, sql: string): Promise<pg.QueryResult> {
 }
 
 describe("startup check on the app's database user", () => {
-  before(async () => {
+  beforeAll(async () => {
     await run(ownerUrl, "create table if not exists app.t_messages (id bigserial primary key, body text not null)");
     await run(adminUrl, "drop role if exists t_owner_member; drop role if exists t_owner");
   });
 
-  after(async () => {
+  afterAll(async () => {
     await run(ownerUrl, "drop table if exists app.t_messages");
     await run(adminUrl, "drop owned by t_owner_member; drop role if exists t_owner_member");
     await run(trustAdminUrl, "drop role if exists t_nopass");

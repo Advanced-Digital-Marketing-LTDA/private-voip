@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
-import { after, before, beforeEach, test } from "node:test";
+import { afterAll, beforeAll, beforeEach, test } from "vitest";
 import pg from "pg";
 import { expectedSignature } from "../src/twilio.js";
 import { accessToken, loadVoiceSdk, TOKEN_TTL_SECONDS } from "../src/voice.js";
@@ -17,11 +17,11 @@ const pushes = recordPushes();
 let server: Server;
 let base: string;
 
-before(async () => {
+beforeAll(async () => {
   ({ server, base } = await serveApp(pool, NO_TWILIO, undefined, pushes));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();
