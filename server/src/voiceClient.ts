@@ -16,8 +16,28 @@ export const VOICE_SCRIPT = String.raw`"use strict";
   async function token() {
     const res = await fetch("/api/voice/token", { credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
+    if (!res.ok) throw Object.assign(new Error(data.error ?? "Request failed (" + res.status + ")"), { status: res.status });
     return data.token;
+  }
+
+  // Renews the calling pass, retrying every 30 seconds while the page is open, and
+  // registers again if the old pass ran out first. A refusal (signed out, device no
+  // longer approved) ends it: a reload is needed then.
+  async function renew() {
+    for (;;) {
+      try {
+        device.updateToken(await token());
+        if (device.state === "unregistered") await device.register();
+        return;
+      } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          say("Calls stopped: " + err.message + ". Reload the page.");
+          return;
+        }
+        if (err !== undefined) say("Couldn't renew the calling pass: " + err.message + ". Trying again in 30 seconds.");
+        await new Promise((resolve) => setTimeout(resolve, 30000));
+      }
+    }
   }
 
   // Which controls show: idle (dial), ringing (answer or decline), or on a call.
@@ -25,7 +45,7 @@ export const VOICE_SCRIPT = String.raw`"use strict";
     $("call-form").hidden = mode !== "idle";
     $("call-incoming").hidden = mode !== "ringing";
     $("call-active").hidden = mode !== "active";
-    $("call-mute").textContent = "Mute";
+    $("call-mute").textContent = call?.isMuted() ? "Unmute" : "Mute";
   }
 
   function follow(c) {
@@ -37,6 +57,8 @@ export const VOICE_SCRIPT = String.raw`"use strict";
       call = null;
       show("idle");
       say(text);
+      // The pressed button is hidden now; put focus where the next call starts.
+      $("call-to").focus();
     };
     c.on("disconnect", ended("Call ended."));
     c.on("cancel", ended("Missed call."));
@@ -57,14 +79,20 @@ export const VOICE_SCRIPT = String.raw`"use strict";
     });
     let lastError = "";
     device.on("error", (err) => { lastError = err.message; say(err.message); });
-    device.on("tokenWillExpire", () => token().then((t) => device.updateToken(t), (err) => say(err.message)));
+    device.on("tokenWillExpire", () => void renew());
     device.on("registered", () => { lastError = ""; if (call === null) say("Ready. Calls ring here while this page is open."); });
     device.on("unregistered", () => { if (call === null) say(("Not receiving calls. " + lastError).trim()); });
     device.on("incoming", (c) => {
+      // One call at a time: a second caller is turned away here while the first rings or talks.
+      if (call !== null) {
+        c.reject();
+        return;
+      }
       follow(c);
-      $("call-from").textContent = c.parameters.From ?? "an unknown number";
+      const from = c.parameters.From ?? "an unknown number";
+      $("call-from").textContent = from;
       show("ringing");
-      say("Incoming call.");
+      say("Incoming call from " + from + ".");
       $("call-answer").focus();
     });
     show("idle");
