@@ -12,8 +12,7 @@ import { loadVoiceSdk } from "./voice.js";
 const config = loadConfig(process.env);
 const twilio = loadTwilioConfig(process.env, (path) => readFileSync(path, "utf8"));
 const vapid = vapidKeyFromPem(loadVapidPem(process.env, (path) => readFileSync(path, "utf8")));
-const voice = loadVoiceConfig(process.env, (path) => readFileSync(path, "utf8"));
-const voiceSdk = loadVoiceSdk();
+const voice = { config: loadVoiceConfig(process.env, (path) => readFileSync(path, "utf8")), sdk: loadVoiceSdk() };
 
 const problems = await findUnsafeDatabaseUser(config.databaseUrl);
 if (problems.length > 0) {
@@ -35,7 +34,7 @@ pool.on("error", (err) => {
 const host = mediaHost();
 // Web Push to subscribed browsers, with no content: only "a text" or "a call" came in.
 const push = pusher(pool, vapid, config.appOrigin, fetch);
-const app = createApp(pool, config, twilio, fetch, host, push, voice, voiceSdk);
+const app = createApp(pool, config, twilio, fetch, host, push, voice);
 const server = createServer((req, res) => app.handle(req, res));
 
 server.listen(config.port, () => {

@@ -5,11 +5,11 @@
 // sends Twilio nothing beyond the call itself. The SDK fetches its ring and keypad
 // sounds from Twilio's sdk.twilio.com.
 
-export const VOICE_SCRIPT = `"use strict";
+export const VOICE_SCRIPT = String.raw`"use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("call-status").textContent = text; };
-  const E164 = /^\\+[1-9]\\d{6,14}$/;
+  const E164 = /^\+[1-9]\d{6,14}$/;
   let device = null;
   let call = null;
 

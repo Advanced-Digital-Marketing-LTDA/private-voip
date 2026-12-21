@@ -186,8 +186,8 @@ const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>
 
 /**
  * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
- * fetches them; `push` tells subscribed browsers that something arrived. `voice` signs the
- * browsers' calling passes, and `voiceSdk` is the Twilio Voice SDK's browser bundle.
+ * fetches them; `push` tells subscribed browsers that something arrived. `voice` holds the
+ * key that signs the browsers' calling passes and the Twilio Voice SDK's browser bundle.
  */
 export function createApp(
   db: pg.Pool,
@@ -196,8 +196,7 @@ export function createApp(
   fetchFn: Fetch,
   host: MediaHost,
   push: Pusher,
-  voice: VoiceConfig,
-  voiceSdk: string,
+  voice: { readonly config: VoiceConfig; readonly sdk: string },
 ): App {
   /** Twilio signs the URL as configured; the app's origin plus the path and query it was called with is that URL. */
   const signedForm = async (req: IncomingMessage): Promise<URLSearchParams> => {
@@ -512,7 +511,7 @@ export function createApp(
       method: "GET",
       path: "/voice-sdk.js",
       access: "session",
-      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", voiceSdk),
+      handle: async ({ res }) => send(res, 200, "text/javascript; charset=utf-8", voice.sdk),
     },
     {
       method: "GET",
@@ -527,7 +526,7 @@ export function createApp(
       access: "session",
       async handle({ res, session }) {
         await requireApprovedDevice(db, session!);
-        json(res, 200, { token: accessToken(twilio, voice, new Date()) });
+        json(res, 200, { token: accessToken(twilio, voice.config, new Date()) });
       },
     },
     {
@@ -539,7 +538,7 @@ export function createApp(
         const params = await signedForm(req);
         if (
           params.get("AccountSid") !== twilio.accountSid ||
-          params.get("ApplicationSid") !== voice.twimlAppSid ||
+          params.get("ApplicationSid") !== voice.config.twimlAppSid ||
           params.get("From") !== CLIENT_FROM
         ) {
           console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not from this app's browsers" }));

@@ -40,7 +40,7 @@ export function accessToken(twilio: Pick<TwilioConfig, "accountSid">, voice: Voi
   return `${header}.${payload}.${signature}`;
 }
 
-const xml = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const xml = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.codePointAt(0)};`);
 const twiml = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?><Response>${body}</Response>`;
 
 /** Connects a browser's call to `to`, showing this app's number as the caller. */
