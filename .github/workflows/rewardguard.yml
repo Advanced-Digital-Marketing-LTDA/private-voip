@@ -1,0 +1,19 @@
+name: rewardguard
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  rewardguard:
+    uses: Advanced-Digital-Marketing-LTDA/workflows/.github/workflows/rewardguard.yml@5b7a49893625eec143f8c73818b8a7d0315639a7 # v0
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    with:
+      run-tests: false
+      node-version: '26'
+    secrets:
+      TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -1,0 +1,41 @@
+name: scan
+
+# No path filter: a secret in any file, docs included, must stop the pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Secrets in the checked-out files
+        run: npm run scan:secrets
+      - name: Known vulnerabilities in the packages the app ships
+        run: npm audit --omit=dev --audit-level=low
+      - name: High or critical vulnerabilities in any package
+        run: npm audit --audit-level=high
+      - name: Known vulnerabilities in the E2E suite's packages
+        working-directory: e2e
+        run: npm audit --audit-level=high

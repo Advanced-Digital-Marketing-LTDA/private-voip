@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomInt, webcrypto } from "node:crypto";
 import type { Server } from "node:http";
 import { runInNewContext } from "node:vm";
-import { after, before, beforeEach, mock, test } from "node:test";
+import { afterAll, beforeAll, beforeEach, test, vi } from "vitest";
 import pg from "pg";
 import { deviceCode, MAX_PENDING_DEVICES, PROOF_TTL_MS } from "../src/devices.js";
 import { KEYS_SCRIPT } from "../src/keysClient.js";
@@ -27,11 +27,11 @@ function pageKeys(): any {
 }
 const K = pageKeys();
 
-before(async () => {
+beforeAll(async () => {
   ({ server, base } = await serveApp(pool, NO_TWILIO));
 });
 
-after(async () => {
+afterAll(async () => {
   server.close();
   await pool.end();
   await admin.end();
@@ -243,9 +243,9 @@ test("a session uses a known device only by proving it holds that device's key",
 
   // A proof answered too late is refused, and the right one in time works.
   const realNow = Date.now();
-  const late = mock.method(Date, "now", () => realNow + PROOF_TTL_MS + 1000);
+  const late = vi.spyOn(Date, "now").mockImplementation(() => realNow + PROOF_TTL_MS + 1000);
   await rejectsWith(owner.post("/api/devices/prove", { deviceId: asked.prove.deviceId, token, ticket: asked.prove.ticket }), 403);
-  late.mock.restore();
+  late.mockRestore();
   await owner.post("/api/devices/prove", { deviceId: asked.prove.deviceId, token, ticket: asked.prove.ticket });
   assert.equal(((await owner.get("/api/keys")) as { device: { id: string } }).device.id, a.state.device.id);
 });

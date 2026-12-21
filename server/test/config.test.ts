@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "../src/config.js";
 import { vapidKeyFromPem } from "../src/push.js";
