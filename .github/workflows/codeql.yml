@@ -38,6 +38,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: matrix.language == 'java-kotlin'
+        with:
+          # As in android.yml: without a cache each run downloads everything, and a refused
+          # download fails the build.
+          cache-read-only: false
       - name: Build the Android app for CodeQL to read
         if: matrix.language == 'java-kotlin'
         working-directory: android

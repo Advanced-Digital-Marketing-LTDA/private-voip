@@ -30,13 +30,13 @@ booted
 # So test after a restart, without system dialogs; a crash of the app still fails its test.
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $scale 0; done
 adb shell settings put global hide_error_dialogs 1
-first=$(adb shell cat /proc/sys/kernel/random/boot_id)
+FIRST_BOOT=$(adb shell cat /proc/sys/kernel/random/boot_id)
 adb shell svc power reboot || echo "the restart cut adb off, as expected"
-export first
-timeout 120 bash -c 'until now=$(adb shell cat /proc/sys/kernel/random/boot_id 2> /dev/null) && [ -n "$now" ] && [ "$now" != "$first" ]; do sleep 1; done' ||
+export FIRST_BOOT
+timeout 120 bash -c 'until now=$(adb shell cat /proc/sys/kernel/random/boot_id 2> /dev/null) && [[ -n "$now" && "$now" != "$FIRST_BOOT" ]]; do sleep 1; done' ||
   { echo "the emulator didn't restart" >&2; exit 1; }
 booted
-if [ "$(adb shell settings get global hide_error_dialogs)" != 1 ]; then
+if [[ "$(adb shell settings get global hide_error_dialogs)" != 1 ]]; then
   echo "the emulator lost its settings in the restart" >&2
   exit 1
 fi
