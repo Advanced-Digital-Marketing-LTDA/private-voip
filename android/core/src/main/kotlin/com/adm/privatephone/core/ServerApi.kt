@@ -178,6 +178,8 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             connection.readTimeout = timeoutMs
             connection.instanceFollowRedirects = false
             connection.useCaches = false
+            // Some Java versions ask for a web page unless told otherwise, and the server would send one.
+            connection.setRequestProperty("Accept", "application/json")
             // The server takes changes only from its own origin.
             connection.setRequestProperty("Origin", origin)
             val cookies = listOfNotNull(session.token?.let { "$SESSION_COOKIE=$it" }, flow?.let { "$FLOW_COOKIE=$it" })

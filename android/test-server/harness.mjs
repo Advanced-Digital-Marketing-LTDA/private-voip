@@ -61,7 +61,12 @@ async function browser() {
     return res.json();
   };
   let device;
-  const store = { get: async () => device, put: async (d) => void (device = d) };
+  const store = {
+    get: async () => device,
+    async put(d) {
+      device = d;
+    },
+  };
   return { token, store, api: { get: (p) => call("GET", p), post: (p, b) => call("POST", p, b ?? {}) } };
 }
 

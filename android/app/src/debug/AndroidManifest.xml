@@ -4,6 +4,8 @@
 
     <!-- The emulator tests reach their server at http://localhost; release builds stay https only. -->
     <application
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_debug"
         tools:ignore="UnusedAttribute" />
 </manifest>

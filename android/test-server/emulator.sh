@@ -7,13 +7,18 @@ cd "$(dirname "$0")/.."
 image="system-images;android-36;default;x86_64"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ORG_GRADLE_PROJECT_appOrigin=http://localhost:3100
+# Android's tools otherwise choose between ~/.android and $XDG_CONFIG_HOME/.android by what is in
+# them, and must agree on where the debug key and the emulator are.
+export ANDROID_USER_HOME="$HOME/.android"
 
 # `yes` ends with a broken pipe once sdkmanager stops asking.
 (set +o pipefail; yes | sdkmanager --licenses > /dev/null)
 sdkmanager --install emulator platform-tools "$image" > /dev/null
 
 ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :testpasskeys:assembleDebug
-ANDROID_CERT_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | sed -n 's/^\s*SHA256: //p')
+# keytool prints its errors on standard output, so show them when it fails.
+key=$(keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android) || { echo "$key" >&2; exit 1; }
+ANDROID_CERT_SHA256=$(sed -n 's/^\s*SHA256: //p' <<< "$key")
 export ANDROID_CERT_SHA256
 test-server/start.sh
 
