@@ -12,6 +12,8 @@ export const VOICE_SCRIPT = String.raw`"use strict";
   const E164 = /^\+[1-9]\d{6,14}$/;
   let device = null;
   let call = null;
+  // Hang up pressed while an outgoing call was still being set up.
+  let hangUpOnConnect = false;
 
   async function token() {
     const res = await fetch("/api/voice/token", { credentials: "same-origin" });
@@ -109,11 +111,24 @@ export const VOICE_SCRIPT = String.raw`"use strict";
     }
     say("Calling...");
     show("active");
-    device.connect({ params: { To: to } }).then(follow, (err) => { show("idle"); say(err.message); });
+    hangUpOnConnect = false;
+    device.connect({ params: { To: to } }).then((c) => {
+      follow(c);
+      if (hangUpOnConnect) c.disconnect();
+    }, (err) => { show("idle"); say(err.message); });
   });
-  $("call-answer").addEventListener("click", () => { say("Connecting..."); call?.accept(); });
+  // Once answered, Decline no longer applies; Hang up works while the call connects.
+  $("call-answer").addEventListener("click", () => {
+    show("active");
+    say("Connecting...");
+    $("call-hangup").focus();
+    call?.accept();
+  });
   $("call-decline").addEventListener("click", () => call?.reject());
-  $("call-hangup").addEventListener("click", () => call?.disconnect());
+  $("call-hangup").addEventListener("click", () => {
+    if (call === null) hangUpOnConnect = true;
+    else call.disconnect();
+  });
   $("call-mute").addEventListener("click", () => call?.mute(!call.isMuted()));
 
   // A failed register() rejects with nothing; the device's "error" event has already said why.
