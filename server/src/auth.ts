@@ -172,8 +172,18 @@ export async function startRegistration(
 }
 
 /** Strips control characters and trims to the label limit; empty becomes the fallback. */
+/** The longest start of `text` of at most `max` UTF-16 units that doesn't split a character. */
+function cutAt(text: string, max: number): string {
+  let out = "";
+  for (const c of text) {
+    if (out.length + c.length > max) break;
+    out += c;
+  }
+  return out;
+}
+
 export function cleanLabel(label: unknown, fallback = `Passkey added ${new Date().toISOString().slice(0, 10)}`): string {
-  const text = typeof label === "string" ? label.replace(/\p{C}/gu, "").trim().slice(0, LABEL_MAX) : "";
+  const text = typeof label === "string" ? cutAt(label.replace(/\p{C}/gu, "").trim(), LABEL_MAX).trim() : "";
   return text === "" ? fallback : text;
 }
 
