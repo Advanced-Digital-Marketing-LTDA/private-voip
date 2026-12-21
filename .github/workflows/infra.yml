@@ -80,6 +80,7 @@ jobs:
           mkdir ci-secrets
           openssl rand -hex 16 > ci-secrets/twilio-api-key-secret
           openssl rand -hex 16 > ci-secrets/twilio-webhook-key-secret
+          openssl ecparam -name prime256v1 -genkey -noout -out ci-secrets/vapid-private-key
           chmod 644 ci-secrets/*
           cat > twilio.env <<'ENV'
           TWILIO_ACCOUNT_SID=AC11111111111111111111111111111111
@@ -88,6 +89,7 @@ jobs:
           TWILIO_API_KEY_SECRET_FILE=/run/secrets/voip/twilio-api-key-secret
           TWILIO_WEBHOOK_KEY_ID=webhooks_sharedkey_CI
           TWILIO_WEBHOOK_KEY_SECRET_FILE=/run/secrets/voip/twilio-webhook-key-secret
+          VAPID_PRIVATE_KEY_FILE=/run/secrets/voip/vapid-private-key
           ENV
           twilio="--env-file twilio.env -v $PWD/ci-secrets:/run/secrets/voip:ro"
 

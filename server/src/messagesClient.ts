@@ -272,9 +272,10 @@ export const MESSAGES_SCRIPT = `"use strict";
     });
   }
 
-  function showThread(number) {
+  // fillRecipient: false keeps whatever is being typed in "To" (a refresh the person didn't ask for).
+  function showThread(number, fillRecipient = true) {
     open = number;
-    $("send-to").value = number;
+    if (fillRecipient) $("send-to").value = number;
     const convo = convos.find((c) => c.number === number);
     keepFilesOf(convo?.texts ?? []);
     const thread = $("thread");
@@ -322,13 +323,17 @@ export const MESSAGES_SCRIPT = `"use strict";
     if (convos.length === 0) list.append("No texts yet.");
   }
 
-  async function reload() {
+  async function reload(fillRecipient = true) {
     convos = conversations(await loadHistory(http, PrivateVoipKeys, key, state));
     showList();
-    if (open !== null) showThread(open);
+    if (open !== null) showThread(open, fillRecipient);
   }
 
+  let busy = false;
+  // A push that came in during another action; refreshed once that action ends.
+  let arrivedWhileBusy = false;
   async function act(step) {
+    busy = true;
     say("");
     for (const b of document.querySelectorAll("#messages button")) b.disabled = true;
     try {
@@ -337,6 +342,11 @@ export const MESSAGES_SCRIPT = `"use strict";
       say(err.message);
     } finally {
       for (const b of document.querySelectorAll("#messages button")) b.disabled = false;
+      busy = false;
+    }
+    if (arrivedWhileBusy) {
+      arrivedWhileBusy = false;
+      await act(() => reload(false));
     }
   }
 
@@ -349,6 +359,14 @@ export const MESSAGES_SCRIPT = `"use strict";
   }));
 
   $("messages-refresh").addEventListener("click", () => act(reload));
+  // push.js says a push came in while this tab is open. The refresh leaves the text being
+  // written alone; during another action it runs once that action ends, since the action's
+  // own reload may have read the history before the new text was stored.
+  document.addEventListener("private-voip:arrived", () => {
+    if (key === null) return;
+    if (busy) arrivedWhileBusy = true;
+    else act(() => reload(false));
+  });
   $("send-form").addEventListener("submit", (event) => {
     event.preventDefault();
     act(async () => {

@@ -111,13 +111,14 @@ const PUBLIC_ROUTES = [
   "GET /login",
   "GET /enroll",
   "GET /auth.js",
+  "GET /sw.js",
   "POST /api/auth/register/options",
   "POST /api/auth/register/verify",
   "POST /api/auth/login/options",
   "POST /api/auth/login/verify",
 ];
 
-test("only the health check and the sign-in pages and steps are public", () => {
+test("only the health check, the sign-in pages and steps, and the service worker are public", () => {
   const open = app.routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`);
   assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
 });

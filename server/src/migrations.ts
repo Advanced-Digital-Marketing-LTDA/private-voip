@@ -156,4 +156,20 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       create index messages_media_on_twilio on app.messages (arrived_at) where twilio_media_cleared_at is null;
     `,
   },
+  {
+    id: 6,
+    name: "web push subscriptions",
+    sql: `
+      -- One browser push subscription per approved device. Pushes carry no content, so
+      -- these rows say only where to send "something arrived".
+      create table app.push_subscriptions (
+        endpoint   text primary key check (endpoint ~ '^https://'),
+        -- The browser's P-256 public key and auth secret (RFC 8291).
+        p256dh     bytea not null check (length(p256dh) = 65),
+        auth       bytea not null check (length(auth) = 16),
+        device_id  text not null unique references app.devices (id) on delete cascade,
+        created_at timestamptz not null default now()
+      );
+    `,
+  },
 ];

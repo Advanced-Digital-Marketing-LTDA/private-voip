@@ -115,3 +115,18 @@ export function loadTwilioConfig(env: NodeJS.ProcessEnv, read: (path: string) =>
     webhookKeySecret: secretFile(env, "TWILIO_WEBHOOK_KEY_SECRET_FILE", read),
   };
 }
+
+/** Reads the VAPID private key (PEM) from the file named in VAPID_PRIVATE_KEY_FILE. */
+export function loadVapidPem(env: NodeJS.ProcessEnv, read: (path: string) => string): string {
+  const path = required(env, "VAPID_PRIVATE_KEY_FILE");
+  let text: string;
+  try {
+    text = read(path);
+  } catch {
+    throw new ConfigError(`VAPID_PRIVATE_KEY_FILE: can't read ${path}`);
+  }
+  if (!text.includes("-----BEGIN EC PRIVATE KEY-----") && !text.includes("-----BEGIN PRIVATE KEY-----")) {
+    throw new ConfigError(`VAPID_PRIVATE_KEY_FILE: ${path} must hold a PEM private key`);
+  }
+  return text;
+}
