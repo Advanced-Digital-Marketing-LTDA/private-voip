@@ -33,8 +33,8 @@ class DeviceSteps(private val api: ServerApi, private val device: KeyHolder, pri
             state = checkNotNull(api.keys()) { "the server lost its keys" }
             check(state.device?.publicKey == mine) { "the server didn't tie this session to this phone" }
         }
-        val wrapped = state.device.takeIf { it.approved }?.wrappedAccountKey
-            ?: return Standing.Pending(deviceCode(device.publicRaw), state)
+        if (!state.device.approved) return Standing.Pending(deviceCode(device.publicRaw), state)
+        val wrapped = checkNotNull(state.device.wrappedAccountKey) { "the server approved this phone but has no key for it" }
         val pkcs8 = SealedBox.open(device, wrapped, Purpose.ACCOUNT_KEY, device.publicRaw)
         try {
             return Standing.Approved(AccountKey(pkcs8, state.accountPublicRaw))

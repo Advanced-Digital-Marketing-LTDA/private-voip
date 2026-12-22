@@ -14,6 +14,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.SocketException
+import java.security.interfaces.ECPublicKey
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.buildJsonObject
@@ -25,6 +27,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -287,6 +290,31 @@ class ElsewhereTest {
     }
 
     @Test
+    fun `a server that promises more texts but never gets further is an error, not an endless wait`() {
+        val account = newPair()
+        val key = AccountKey(account.private.encoded, P256.raw(account.public as ECPublicKey))
+        val plain = """{"v":1,"sid":"SM1","from":"$ALICE","to":"$BOB","body":"hi","numMedia":0}"""
+        val sealed = SealedBox.seal(key.publicRaw, plain.encodeToByteArray(), Purpose.MESSAGE, "SM1|inbound".encodeToByteArray()).toBase64Url()
+        val text = """{"sid":"SM1","direction":"inbound","sealed":"$sealed","arrivedAt":"2026-12-01T10:00:00.000Z"}"""
+        for (messages in listOf("", text)) {
+            elsewhere(200, """{"messages":[$messages],"more":true}""") { api ->
+                assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                    assertFails<IllegalStateException>("the server promised more texts but sent none") { Texts(api, key).load() }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an approved phone the server has no key for is an error, not a phone waiting for approval`() {
+        val phone = SoftKey()
+        val device = """{"id":"1","publicKey":"${phone.publicRaw.toBase64Url()}","status":"approved","wrappedAccountKey":null}"""
+        elsewhere(200, """{"setUp":true,"accountPublicKey":"AA","recoveryWrap":"AA","device":$device}""") { api ->
+            assertFails<IllegalStateException>("the server approved this phone but has no key for it") { DeviceSteps(api, phone, "Test phone").standing() }
+        }
+    }
+
+    @Test
     fun `a redirect is refused, so the session never reaches another server`() {
         elsewhere(200, """{"passkey":"x"}""") { other ->
             elsewhere(302, "", location = other.origin + "/api/session") { api ->
@@ -380,5 +408,11 @@ class InputTest {
                 assertFails<Exception> { Arrival.parse(kind.encodeToByteArray()) }
             }
         }
+    }
+
+    @Test
+    fun `a passkey app's refusal is shown with its reason, or says that it gave none`() = property {
+        checkAll(Arb.string(1..40)) { reason -> assertEquals("$reason (TYPE_X)", passkeyProblem(reason, "TYPE_X")) }
+        assertEquals("The passkey app gave no reason. (TYPE_X)", passkeyProblem(null, "TYPE_X"))
     }
 }

@@ -44,7 +44,10 @@ class Texts(private val api: ServerApi, private val key: AccountKey) {
         do {
             val page = api.messages(before)
             page.texts.mapTo(texts, ::open)
-            before = page.texts.lastOrNull()?.sid
+            val last = page.texts.lastOrNull()?.sid
+            // Asking again from the same place would never end.
+            check(!page.more || (last != null && last != before)) { "the server promised more texts but sent none" }
+            before = last
         } while (page.more)
         return conversations(texts)
     }

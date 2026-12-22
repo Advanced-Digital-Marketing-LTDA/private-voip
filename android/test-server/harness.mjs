@@ -3,26 +3,28 @@
 // server's own code and the web app's own encryption script, so each side opens what the
 // other sealed.
 //
-// Build the server first (npm run build in server/), set TEST_ADMIN_URL, TEST_APP_URL and
-// TEST_OWNER_URL, then: node harness.mjs <app port> <control port>
+// Build the server first (npm run build in server/), set TEST_ADMIN_URL, TEST_APP_URL,
+// TEST_OWNER_URL and ANDROID_CERT_SHA256, then: node harness.mjs <app port> <control port>
 import { randomBytes, webcrypto } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { createApp } from "../../server/dist/src/app.js";
+import { loadConfig } from "../../server/dist/src/config.js";
 import { KEYS_SCRIPT } from "../../server/dist/src/keysClient.js";
 import { mediaHost } from "../../server/dist/src/mediaHost.js";
 import { migrate } from "../../server/dist/src/migrate.js";
 import { seal } from "../../server/dist/src/sealed.js";
 import { mediaAad, mediaPlaintext, messageAad, storeInbound } from "../../server/dist/src/texts.js";
 import { TWILIO, VOICE } from "../../server/dist/test/helpers/twilio.js";
-import { APP_CERT } from "../../server/dist/test/helpers/server.js";
 import { recordPushes } from "../../server/dist/test/helpers/push.js";
 
 const pg = createRequire(new URL("../../server/package.json", import.meta.url))("pg");
 const [appPort, controlPort] = process.argv.slice(2).map(Number);
 const origin = `http://localhost:${appPort}`;
+// The server's own check of its settings, so a missing or malformed certificate stops the tests here.
+const config = loadConfig({ PORT: String(appPort), DATABASE_URL: process.env.TEST_APP_URL, APP_ORIGIN: origin, ANDROID_CERT_SHA256: process.env.ANDROID_CERT_SHA256 });
 const pool = new pg.Pool({ connectionString: process.env.TEST_APP_URL, max: 4 });
 const admin = new pg.Pool({ connectionString: process.env.TEST_ADMIN_URL, max: 1 });
 
@@ -41,7 +43,7 @@ const twilio = async (url, init) => {
 };
 
 await migrate(process.env.TEST_OWNER_URL);
-const app = createApp(pool, { appOrigin: origin, rpID: "localhost", androidCert: process.env.ANDROID_CERT_SHA256 ?? APP_CERT }, TWILIO, twilio, mediaHost(), recordPushes(), { config: VOICE, sdk: "" });
+const app = createApp(pool, config, TWILIO, twilio, mediaHost(), recordPushes(), { config: VOICE, sdk: "" });
 const server = createServer((req, res) => app.handle(req, res)).listen(appPort, "127.0.0.1");
 
 /** A signed-in browser, as the web app's scripts see it. */

@@ -26,7 +26,10 @@ fun control(address: String, command: String, body: JsonObject = JsonObject(empt
     connection.requestMethod = "POST"
     connection.doOutput = true
     connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
-    check(connection.responseCode == 200) { connection.errorStream.readBytes().decodeToString() }
+    check(connection.responseCode == 200) {
+        // No error stream means the answer had no body.
+        "$command answered ${connection.responseCode}: ${connection.errorStream?.readBytes()?.decodeToString()}"
+    }
     return Json.parseToJsonElement(connection.inputStream.readBytes().decodeToString())
 }
 

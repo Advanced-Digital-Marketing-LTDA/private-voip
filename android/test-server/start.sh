@@ -1,9 +1,11 @@
 #!/bin/sh
 # Starts what the app's tests talk to: a throwaway Postgres in Docker, set up by the real init
 # script, and harness.mjs on port 3100 (the server) and 3101 (its control port).
-# ANDROID_CERT_SHA256: the certificate the app under test is signed with; emulator tests only.
+# ANDROID_CERT_SHA256 must be the certificate the app under test is signed with, as keytool prints
+# its fingerprint. The core tests install no app, so any fingerprint does for them.
 set -eu
 cd "$(dirname "$0")/../.."
+: "${ANDROID_CERT_SHA256:?set it to the fingerprint keytool prints for the certificate of the app under test}"
 
 admin=$(openssl rand -hex 16); owner=$(openssl rand -hex 16); app=$(openssl rand -hex 16)
 docker build -q -t voip-postgres deploy/postgres

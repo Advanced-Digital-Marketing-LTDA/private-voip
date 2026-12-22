@@ -3,6 +3,7 @@ import { createECDH, createHmac } from "node:crypto";
 import * as fc from "fast-check";
 import { test } from "vitest";
 import { cleanLabel, hashToken, newToken } from "../src/auth.js";
+import { ConfigError, loadConfig } from "../src/config.js";
 import { deviceCode } from "../src/devices.js";
 import { isBox, open, seal, type Purpose } from "../src/sealed.js";
 import { E164, mediaPlaintext } from "../src/texts.js";
@@ -175,6 +176,27 @@ test("calling instructions carry any number text as exactly that text, never as 
       assert.equal(decode(m[1]!), callerId);
       assert.equal(decode(m[2]!), to);
       assert.ok(!/&(?!#\d+;)/.test(m[1]! + m[2]!));
+    }),
+  );
+});
+
+test("a signing certificate is accepted exactly when it is 32 bytes as keytool prints them", async () => {
+  const start = (cert: string) =>
+    loadConfig({ PORT: "3000", DATABASE_URL: "postgres://u:p@db/voip", APP_ORIGIN: "https://phone.example.com", ANDROID_CERT_SHA256: cert }).androidCert;
+  const keytool = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join(":");
+  const ascii = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code));
+  await fc.assert(fc.property(fc.string(), (s) => assert.throws(() => start(s), ConfigError)));
+  await fc.assert(
+    fc.property(fc.uint8Array({ minLength: 40, maxLength: 40 }), fc.nat(94), (bytes, at) => {
+      const cert = keytool(bytes.slice(0, 32));
+      assert.equal(start(cert), cert);
+      for (let length = 1; length <= bytes.length; length++) {
+        if (length !== 32) assert.throws(() => start(keytool(bytes.slice(0, length))), ConfigError, `${length} bytes`);
+      }
+      for (const char of ascii) {
+        if (at % 3 === 2 ? char === ":" : "0123456789ABCDEF".includes(char)) continue;
+        assert.throws(() => start(cert.slice(0, at) + char + cert.slice(at + 1)), ConfigError, `${JSON.stringify(char)} at ${at}`);
+      }
     }),
   );
 });

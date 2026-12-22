@@ -15,6 +15,7 @@ import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.adm.privatephone.core.ApiException
+import com.adm.privatephone.core.passkeyProblem
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
                 problem = "No passkey app on this phone offered a passkey for ${BuildConfig.APP_ORIGIN}. (${e.errorMessage ?: e.type})"
             } catch (e: GetCredentialException) {
                 Log.e(TAG, "The passkey app gave no answer", e)
-                problem = "${e.errorMessage ?: e.message} (${e.type})"
+                problem = passkeyProblem(e.errorMessage?.toString(), e.type)
             } catch (e: ApiException) {
                 Log.e(TAG, "The server refused a request", e)
                 if (e.status == UNAUTHORIZED) screen = Screen.SignedOut
