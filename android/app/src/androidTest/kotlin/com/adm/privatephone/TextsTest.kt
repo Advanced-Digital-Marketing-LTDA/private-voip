@@ -31,7 +31,8 @@ private const val BOB = "+15551230002"
 
 /** Getting the phone approved, then reading and sending texts, with the key in the emulator's Android Keystore. */
 class TextsTest : EmulatorTest() {
-    private val fields = By.clazz("android.widget.EditText")
+    /** A new selector each time: narrowing one, as text() does, changes it for good. */
+    private val fields get() = By.clazz("android.widget.EditText")
 
     /** Words on the screen, as opposed to words being typed. */
     private fun shown(text: String) = By.clazz("android.widget.TextView").text(text)
