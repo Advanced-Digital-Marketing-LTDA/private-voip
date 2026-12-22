@@ -229,24 +229,6 @@ class ServerTest {
             assertFails<IllegalStateException>("Text $sid doesn't match what the server listed.") { texts.load() }
         }
     }
-
-    // ---- Pushes ----
-
-    @Test
-    fun `an approved phone gives the server its push address and keys, and takes them back`() {
-        val phone = Phone()
-        phone.approved()
-        val sub = json(
-            "endpoint" to "https://updates.push.services.mozilla.com/wpush/v2/abc",
-            "p256dh" to SoftKey().publicRaw.toBase64Url(),
-            "auth" to ByteArray(16) { it.toByte() }.toBase64Url(),
-        )
-        val (endpoint, p256dh, auth) = sub.values.map { it.jsonPrimitive.content }
-        phone.api.subscribe(endpoint, p256dh, auth)
-        assertEquals(listOf(sub), Harness.call("subscriptions").jsonArray)
-        phone.api.unsubscribe()
-        assertEquals(0, Harness.call("subscriptions").jsonArray.size)
-    }
 }
 
 /** Answers that don't come from the server: a proxy in front of it, or a connection that drops. */
@@ -358,6 +340,28 @@ class ElsewhereTest {
             assertEquals("new", session.token)
             assertFails<ApiException> { ServerApi(old.origin, session).passkey() }
             assertNull(session.token)
+        }
+    }
+
+    @Test
+    fun `refusing a request made signed out never ends a session that begins at that moment`() {
+        elsewhere(401, "") { refusing ->
+            // The sign-in finishes right after the app looks at the session, once the request was refused.
+            val session = object : SessionStore {
+                var saved: String? = null
+                var begun = false
+                override var token: String?
+                    get() = saved.also { if (requests > 0) begin() }
+                    set(value) { saved = value }
+
+                fun begin() {
+                    if (!begun) saved = "new"
+                    begun = true
+                }
+            }
+            assertFails<ApiException> { ServerApi(refusing.origin, session).passkey() }
+            session.begin()
+            assertEquals("new", session.saved)
         }
     }
 

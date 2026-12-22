@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
 import pg from "pg";
-import { APP_CERT } from "./helpers/server.js";
+import { APP_CERT, NTFY } from "./helpers/server.js";
 import { TWILIO, VOICE } from "./helpers/twilio.js";
 
 // Runs against the same Postgres server as dbSafety.test.ts (see .github/workflows/infra.yml).
@@ -38,6 +38,7 @@ const secrets = mkdtempSync(join(tmpdir(), "voip-secrets-"));
 writeFileSync(join(secrets, "api"), `${TWILIO.apiKeySecret}\n`);
 writeFileSync(join(secrets, "webhook"), `${TWILIO.webhookKeySecret}\n`);
 writeFileSync(join(secrets, "voice"), `${VOICE.keySecret}\n`);
+writeFileSync(join(secrets, "ntfy"), `${NTFY.password}\n`);
 writeFileSync(
   join(secrets, "vapid"),
   generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" }),
@@ -51,6 +52,8 @@ async function startApp(port: number): Promise<ChildProcess> {
       DATABASE_URL: appUrl,
       APP_ORIGIN: "https://phone.example.com",
       ANDROID_CERT_SHA256: APP_CERT,
+      NTFY_BASE_URL: NTFY.origin,
+      NTFY_SERVER_PASSWORD_FILE: join(secrets, "ntfy"),
       TWILIO_ACCOUNT_SID: TWILIO.accountSid,
       TWILIO_PHONE_NUMBER: TWILIO.phoneNumber,
       TWILIO_API_KEY_SID: TWILIO.apiKeySid,

@@ -182,7 +182,7 @@ test("calling instructions carry any number text as exactly that text, never as 
 
 test("a signing certificate is accepted exactly when it is 32 bytes as keytool prints them", async () => {
   const start = (cert: string) =>
-    loadConfig({ PORT: "3000", DATABASE_URL: "postgres://u:p@db/voip", APP_ORIGIN: "https://phone.example.com", ANDROID_CERT_SHA256: cert }).androidCert;
+    loadConfig({ PORT: "3000", DATABASE_URL: "postgres://u:p@db/voip", APP_ORIGIN: "https://phone.example.com", ANDROID_CERT_SHA256: cert, NTFY_BASE_URL: "https://ntfy.example.com" }).androidCert;
   const keytool = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join(":");
   const ascii = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code));
   await fc.assert(fc.property(fc.string(), (s) => assert.throws(() => start(s), ConfigError)));

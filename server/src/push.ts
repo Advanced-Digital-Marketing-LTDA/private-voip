@@ -1,11 +1,12 @@
-// Web Push to approved browsers, with nothing readable in it.
+// Web Push to approved browsers and to the Android app, with nothing readable in it.
 //
 // A push carries only {"kind":"text"} or {"kind":"call"}: never a sender, a number or a
-// body. The browser's service worker (/sw.js) shows "New text" or "Incoming call" and
-// the device opens the app to read the sealed history itself.
+// body. The browser's service worker (/sw.js) or the Android app shows "New text" or
+// "Incoming call" and the device opens the app to read the sealed history itself.
 //
-// Payloads are encrypted for the browser as RFC 8291 says (aes128gcm, RFC 8188), and the
-// app signs in to the push service with VAPID (RFC 8292, ES256). node:crypto only.
+// Payloads are encrypted for the device as RFC 8291 says (aes128gcm, RFC 8188). The server
+// signs in to a browser's push service with VAPID (RFC 8292, ES256), and to its own ntfy,
+// which carries the Android app's pushes (UnifiedPush), with a password. node:crypto only.
 import {
   createECDH,
   createCipheriv,
@@ -24,7 +25,7 @@ export type PushKind = "text" | "call";
 /** How the app reaches push services; the global fetch in production. */
 export type PushFetch = (
   url: string,
-  init: { method: "POST"; headers: Record<string, string>; body: Uint8Array<ArrayBuffer>; redirect: "error"; signal: AbortSignal },
+  init: { method: "GET" | "POST"; headers: Record<string, string>; body?: Uint8Array<ArrayBuffer>; redirect: "error"; signal: AbortSignal },
 ) => Promise<Response>;
 
 /** How long a push service keeps a push for a browser that's offline, and how urgent it is. */
@@ -48,7 +49,14 @@ export const MAX_ENDPOINT_CHARS = 2048;
 const PUSH_HOSTS: ReadonlySet<string> = new Set(["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"]);
 const PUSH_HOST_SUFFIXES: readonly string[] = [".notify.windows.com"];
 
-export function isPushEndpoint(value: string): boolean {
+/** The address the ntfy app makes for one app's pushes: a topic of "up" and 12 characters. */
+const UNIFIED_PUSH_PATH = /^\/up[A-Za-z0-9]{12}\?up=1$/;
+
+const isNtfyEndpoint = (value: string, ntfyOrigin: string): boolean =>
+  value.startsWith(ntfyOrigin) && UNIFIED_PUSH_PATH.test(value.slice(ntfyOrigin.length));
+
+export function isPushEndpoint(value: string, ntfyOrigin: string): boolean {
+  if (isNtfyEndpoint(value, ntfyOrigin)) return true;
   if (value.length > MAX_ENDPOINT_CHARS) return false;
   let url: URL;
   try {
@@ -137,10 +145,10 @@ export interface Subscription {
 export class SubscriptionError extends Error {}
 
 /** Checks a PushSubscription's JSON ({endpoint, keys: {p256dh, auth}}). */
-export function parseSubscription(input: Record<string, unknown>): Subscription {
+export function parseSubscription(input: Record<string, unknown>, ntfyOrigin: string): Subscription {
   const { endpoint, keys } = input;
-  if (typeof endpoint !== "string" || !isPushEndpoint(endpoint)) {
-    throw new SubscriptionError("endpoint must be an https address of a known push service");
+  if (typeof endpoint !== "string" || !isPushEndpoint(endpoint, ntfyOrigin)) {
+    throw new SubscriptionError(`The push address must be on ${ntfyOrigin} or a browser's push service`);
   }
   const { p256dh, auth } = (keys ?? {}) as Record<string, unknown>;
   const raw = (v: unknown): Buffer | null => (typeof v === "string" && /^[A-Za-z0-9_-]+$/.test(v) ? Buffer.from(v, "base64url") : null);
@@ -180,31 +188,48 @@ export async function deleteSubscriptions(db: pg.Pool, deviceId: string): Promis
 export interface Pusher {
   /** The VAPID public key, base64url: the browser's applicationServerKey. */
   readonly publicKey: string;
-  /** Pushes to every subscribed browser. Never throws: failures are logged. */
+  /** Throws a ReachError if this server can't push to that address now, as far as it can tell without a push. */
+  checkReach(endpoint: string): Promise<void>;
+  /** Pushes to every subscribed device. Never throws: failures are logged. */
   notify(kind: PushKind): Promise<void>;
 }
 
+/** Why this server can't push to a phone, said to the person who holds it. */
+export class ReachError extends Error {}
+
+/** This server's own ntfy, and the password of its user `server` there. */
+export interface Ntfy {
+  readonly origin: string;
+  readonly password: string;
+}
+
 /** `subject` is the app's origin: the contact push services see in the VAPID token. */
-export function pusher(db: pg.Pool, key: VapidKey, subject: string, fetchFn: PushFetch, now: () => Date = () => new Date()): Pusher {
+export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, fetchFn: PushFetch, now: () => Date = () => new Date()): Pusher {
+  const ntfyAuthorization = "Basic " + Buffer.from(`server:${ntfy.password}`).toString("base64");
+
   async function sendOne(sub: Subscription, kind: PushKind): Promise<void> {
     const { ttl, urgency } = DELIVERY[kind];
+    const toNtfy = isNtfyEndpoint(sub.endpoint, ntfy.origin);
     const res = await fetchFn(sub.endpoint, {
       method: "POST",
       headers: {
-        authorization: vapidAuthorization(key, sub.endpoint, subject, now()),
+        authorization: toNtfy ? ntfyAuthorization : vapidAuthorization(key, sub.endpoint, subject, now()),
         "content-encoding": "aes128gcm",
         "content-type": "application/octet-stream",
         ttl: String(ttl),
         urgency,
         // A newer push of the same kind replaces one the browser hasn't received yet.
         topic: kind,
+        // ntfy keeps every message equally long, whatever its TTL, so it isn't to keep a call at all.
+        ...(toNtfy && kind === "call" ? { cache: "no" } : {}),
       },
       body: new Uint8Array(encryptPayload(Buffer.from(JSON.stringify({ kind })), sub.p256dh, sub.auth)),
       redirect: "error",
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    if (res.status === 404 || res.status === 410) {
-      // The browser dropped the subscription; so does the app.
+    // Without ntfy running, as in a deploy, the proxy in front of it answers 404 for it.
+    if (res.status === 410 || (res.status === 404 && !toNtfy)) {
+      // The device dropped the subscription; so does the app.
       await db.query("delete from app.push_subscriptions where endpoint = $1", [sub.endpoint]);
       console.log(JSON.stringify({ event: "push_subscription_gone", status: res.status }));
     } else if (!res.ok) {
@@ -214,6 +239,24 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, fetchFn: Pus
 
   return {
     publicKey: b64url(key.publicKey),
+    async checkReach(endpoint) {
+      if (!isNtfyEndpoint(endpoint, ntfy.origin)) return;
+      let res: Response;
+      try {
+        res = await fetchFn(`${ntfy.origin}/v1/account`, {
+          method: "GET",
+          headers: { authorization: ntfyAuthorization },
+          redirect: "error",
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        });
+      } catch (err) {
+        throw new ReachError(`This server can't reach ntfy: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (res.status === 401) {
+        throw new ReachError("ntfy refused this server's password. The file ntfy-server-password and NTFY_SERVER_HASH must be for the same one.");
+      }
+      if (!res.ok) throw new ReachError(`ntfy answered this server with an error (${res.status}).`);
+    },
     async notify(kind) {
       try {
         const rows = await db.query<{ endpoint: string; p256dh: Buffer; auth: Buffer }>(
@@ -227,7 +270,7 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, fetchFn: Pus
             console.error(JSON.stringify({ event: "push_failed", kind, message: r.reason instanceof Error ? r.reason.message : String(r.reason) }));
           }
         }
-        console.log(JSON.stringify({ event: "push_done", kind, browsers: rows.rows.length, failed }));
+        console.log(JSON.stringify({ event: "push_done", kind, devices: rows.rows.length, failed }));
       } catch (err) {
         console.error(JSON.stringify({ event: "push_failed", kind, message: err instanceof Error ? err.message : String(err) }));
       }

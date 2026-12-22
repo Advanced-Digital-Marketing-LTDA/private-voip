@@ -10,6 +10,7 @@ lifecycle = "2.11.1"
 serialization = "1.11.0"
 test-runner = "1.7.0"
 uiautomator = "2.4.1"
+unifiedpush = "3.3.6"
 
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -26,3 +27,4 @@ lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 test-runner = { module = "androidx.test:runner", version.ref = "test-runner" }
 uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+unifiedpush = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush" }
