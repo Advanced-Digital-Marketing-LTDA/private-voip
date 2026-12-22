@@ -140,7 +140,7 @@ jobs:
             if [ "$code" = 0 ] || [ "$code" = 124 ]; then echo "the app did not exit with an error (status $code)" >&2; exit 1; fi
           }
           grep -v '^TWILIO_WEBHOOK_KEY_SECRET_FILE=' e2e.env > missing.env
-          ! grep -q '^TWILIO_WEBHOOK_KEY_SECRET_FILE=' missing.env
+          if grep -q '^TWILIO_WEBHOOK_KEY_SECRET_FILE=' missing.env; then echo "the setting is still in missing.env" >&2; exit 1; fi
           run --env-file missing.env -e DATABASE_URL="$APP_DATABASE_URL"
           grep -q 'ConfigError: TWILIO_WEBHOOK_KEY_SECRET_FILE is required' startup.log
           sed 's#twilio-webhook-key-secret$#not-there#' e2e.env > unreadable.env
