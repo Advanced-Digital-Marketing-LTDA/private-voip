@@ -103,7 +103,8 @@ jobs:
           code=$?
           set -e
           cat refused.log
-          [ "$code" = 1 ] && grep -q startup_refused refused.log
+          if [ "$code" != 1 ]; then echo "the app exited with status $code, not 1" >&2; exit 1; fi
+          grep -q startup_refused refused.log
 
           docker run --rm --network host \
             -e MIGRATION_DATABASE_URL="postgres://voip_owner:$OWNER_PW_IN_URL@127.0.0.1:55432/voip" \
