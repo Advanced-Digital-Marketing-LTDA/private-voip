@@ -34,8 +34,11 @@ class AccountTest {
         assertEquals(Place.SignedOut(ended = false), account(Phone(signedIn = false)).place())
         val phone = Phone()
         Harness.call("reset")
-        assertEquals(Place.SignedOut(ended = true), account(phone).place())
-        // Told once: the ended session is forgotten.
+        val ended = account(phone).place()
+        assertEquals(Place.SignedOut(ended = true), ended)
+        // Asking again from there doesn't take the reason away.
+        assertEquals(Place.SignedOut(ended = true), account(phone).place(ended))
+        assertEquals(Place.SignedOut(ended = false), account(phone).place(Place.SignedOut(ended = false)))
         assertEquals(Place.SignedOut(ended = false), account(phone).place())
     }
 
@@ -114,7 +117,7 @@ class AccountTest {
             hangingUp(answer) { api ->
                 val lost = assertFails<UnconfirmedException> { api.send(ALICE, "hello", emptyList()) }
                 val told = problemText(lost, "https://x")
-                assertTrue(told.startsWith("This text may have been sent. Refresh to check before you send it again. ("), told)
+                assertTrue(told.startsWith("This text may have been sent, even if the history doesn't show it. Sending it again could send it twice. ("), told)
             }
         }
         // Nothing listens here, so nothing left the phone.

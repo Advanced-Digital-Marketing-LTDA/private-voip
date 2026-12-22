@@ -87,6 +87,10 @@ private fun Phone(model: PhoneViewModel, onSignIn: () -> Unit) {
 fun Status(model: PhoneViewModel, modifier: Modifier = Modifier) {
     if (model.working) Text(stringResource(R.string.working), modifier.semantics { liveRegion = LiveRegionMode.Polite })
     for (problem in listOfNotNull(model.problem, model.loadProblem)) {
-        Text(problem, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+        Problem(problem, modifier)
     }
 }
+
+@Composable
+fun Problem(problem: String, modifier: Modifier = Modifier) =
+    Text(problem, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive })

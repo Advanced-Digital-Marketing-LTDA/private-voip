@@ -28,13 +28,14 @@ sealed interface Place {
 class Account(private val api: ServerApi, device: KeyHolder, label: String) {
     private val steps = DeviceSteps(api, device, label)
 
-    fun place(): Place {
-        val hadSession = api.hasSession
+    /** Asks the server. `from` is where the phone stood: once told that the session ended, it stays told until it signs in. */
+    fun place(from: Place? = null): Place {
+        val ended = api.hasSession || (from is Place.SignedOut && from.ended)
         val passkey = try {
             api.passkey()
         } catch (e: ApiException) {
             if (e.status != HttpURLConnection.HTTP_UNAUTHORIZED) throw e
-            return Place.SignedOut(ended = hadSession)
+            return Place.SignedOut(ended)
         }
         return when (val standing = steps.standing()) {
             Standing.NotSetUp -> Place.NotSetUp(passkey)
@@ -50,7 +51,7 @@ class Account(private val api: ServerApi, device: KeyHolder, label: String) {
 /** What the screen says about a step that failed. */
 fun problemText(e: Exception, origin: String): String = when (e) {
     is UnconfirmedException ->
-        "This text may have been sent. Refresh to check before you send it again. (${problemText(e.cause, origin)})"
+        "This text may have been sent, even if the history doesn't show it. Sending it again could send it twice. (${problemText(e.cause, origin)})"
     is UnreachableException -> "Can't reach $origin: ${e.message}"
     else -> e.message ?: e.javaClass.name
 }

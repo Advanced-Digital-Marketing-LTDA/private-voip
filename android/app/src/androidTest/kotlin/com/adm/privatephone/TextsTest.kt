@@ -159,7 +159,8 @@ class TextsTest : EmulatorTest() {
     }
 
     @Test
-    fun aTextThatMayHaveBeenSentSaysSoAndLoadsTheHistoryToCheckIt() {
+    fun aTextThatMayHaveBeenSentSaysSoUntilItIsSentOrEmptied() {
+        val warning = By.textStartsWith("This text may have been sent")
         approved()
         receive(1, ALICE, "Are you up?")
         press("Refresh")
@@ -168,9 +169,21 @@ class TextsTest : EmulatorTest() {
         receive(2, ALICE, "Hello?")
         control(CONTROL, "refuse", buildJsonObject { put("message", "Internal error"); put("status", 500) })
         press("Send")
-        find(By.textStartsWith("This text may have been sent."))
+        find(warning)
         find(shown("Hello?"))
-        find(fields.text("Yes"))
+        // Leaving and coming back keeps the text and its warning.
+        press("Back")
+        find(By.textContains("Hello?")).click()
+        find(warning)
+        find(fields.text("Yes")).text = ""
+        waitUntilGone(warning)
+        find(fields).text = "Yes"
+        press("Send")
+        find(warning)
+        control(CONTROL, "accept")
+        press("Send")
+        find(shown("Yes"))
+        waitUntilGone(warning)
     }
 
     @Test
@@ -183,7 +196,13 @@ class TextsTest : EmulatorTest() {
         session.token = "ended"
         conversation.click()
         find(By.text("Your session ended. Sign in again."))
-        find(By.text("Sign in with a passkey"))
+        // Coming back to the app asks the server again, and still says why.
+        device.pressHome()
+        waitUntilGone(By.text("Sign in with a passkey"))
+        open(Intent.FLAG_ACTIVITY_NEW_TASK)
+        find(ready("Sign in with a passkey"))
+        device.waitForIdle()
+        find(By.text("Your session ended. Sign in again."))
     }
 
     @Test

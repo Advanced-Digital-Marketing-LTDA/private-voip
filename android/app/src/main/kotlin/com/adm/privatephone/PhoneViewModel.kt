@@ -38,10 +38,22 @@ import kotlinx.coroutines.withContext
 class Draft {
     var to by mutableStateOf("")
     var body by mutableStateOf("")
+        private set
     var files by mutableStateOf(emptyList<OutgoingFile>())
+        private set
 
     /** Chosen pictures are still being read, so the text isn't ready to send. */
     var attaching by mutableStateOf(false)
+
+    /** Why this text may have been sent already. It stays until the text is sent or emptied. */
+    var unconfirmed by mutableStateOf<String?>(null)
+
+    /** Takes what was typed or attached; an emptied draft starts over as a new text. */
+    fun write(body: String = this.body, files: List<OutgoingFile> = this.files) {
+        this.body = body
+        this.files = files
+        if (body.isEmpty() && files.isEmpty()) unconfirmed = null
+    }
 }
 
 /** What an attachment's place in a conversation shows. */
@@ -104,7 +116,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         loadProblem = null
         val now = place
         try {
-            place = io { if (now is Place.History) now.reload() else account.place() }
+            place = io { if (now is Place.History) now.reload() else account.place(from = now) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,8 +162,8 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         try {
             io { history.texts.send(to, draft.body, draft.files) }
         } catch (e: UnconfirmedException) {
-            // The draft stays, and the history shows the text if it did go out.
-            problem = explain(e)
+            // The history shows the text if the server stored it.
+            draft.unconfirmed = explain(e)
             load()
             return@step
         }
@@ -173,7 +185,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         if (draft == null) throw StorageException("The pictures weren't attached. Choose them again.")
         draft.attaching = true
         try {
-            draft.files = io { uris.fold(draft.files) { files, uri -> files + read(uri, files) } }
+            draft.write(files = io { uris.fold(draft.files) { files, uri -> files + read(uri, files) } })
         } finally {
             draft.attaching = false
         }

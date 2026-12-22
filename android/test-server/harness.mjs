@@ -136,6 +136,9 @@ const commands = {
   async refuse(answer) {
     refuse = answer;
   },
+  async accept() {
+    refuse = null;
+  },
   sent: async () => sent,
   subscriptions: async () =>
     (await pool.query("select endpoint, p256dh, auth from app.push_subscriptions")).rows.map((r) => ({

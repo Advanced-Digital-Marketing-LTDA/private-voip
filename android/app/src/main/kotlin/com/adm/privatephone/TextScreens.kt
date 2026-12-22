@@ -143,6 +143,7 @@ private fun AttachmentPlace(model: PhoneViewModel, history: Place.History, sid: 
 private fun Composer(model: PhoneViewModel, history: Place.History, number: String, onPick: (Draft) -> Unit) {
     val draft = model.draft(number)
     val ready = !model.working && !draft.attaching
+    draft.unconfirmed?.let { Problem(it) }
     if (number == NEW) {
         OutlinedTextField(
             value = draft.to,
@@ -156,7 +157,7 @@ private fun Composer(model: PhoneViewModel, history: Place.History, number: Stri
     }
     OutlinedTextField(
         value = draft.body,
-        onValueChange = { draft.body = it },
+        onValueChange = { draft.write(body = it) },
         enabled = !model.working,
         label = { Text(stringResource(R.string.message)) },
         maxLines = 6,
@@ -165,7 +166,7 @@ private fun Composer(model: PhoneViewModel, history: Place.History, number: Stri
     if (draft.files.isNotEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(pluralStringResource(R.plurals.pictures_attached, draft.files.size, draft.files.size), Modifier.weight(1f))
-            TextButton(onClick = { draft.files = emptyList() }, enabled = ready) { Text(stringResource(R.string.remove_pictures)) }
+            TextButton(onClick = { draft.write(files = emptyList()) }, enabled = ready) { Text(stringResource(R.string.remove_pictures)) }
         }
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
