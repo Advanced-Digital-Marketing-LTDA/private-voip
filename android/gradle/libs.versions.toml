@@ -1,0 +1,28 @@
+# The libraries' versions, in one place. After changing one, write the lock files again (see build.gradle.kts).
+[versions]
+activity = "1.13.1"
+compose-bom = "2026.12.00"
+coroutines = "1.11.0"
+credentials = "1.6.0"
+junit = "6.1.3"
+kotest = "6.3.0"
+lifecycle = "2.11.1"
+serialization = "1.11.0"
+test-runner = "1.7.0"
+uiautomator = "2.4.1"
+
+[libraries]
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
+lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+test-runner = { module = "androidx.test:runner", version.ref = "test-runner" }
+uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }

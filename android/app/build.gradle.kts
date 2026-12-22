@@ -81,14 +81,14 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose:1.13.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.viewmodel.compose)
     // Without credentials-play-services-auth: Android's own Credential Manager, no Google Play services.
-    implementation("androidx.credentials:credentials:1.6.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation(libs.credentials)
+    implementation(libs.coroutines.android)
     androidTestImplementation(testFixtures(project(":core")))
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.uiautomator)
 }

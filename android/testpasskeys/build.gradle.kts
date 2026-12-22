@@ -24,5 +24,5 @@ android {
 
 dependencies {
     implementation(testFixtures(project(":core")))
-    implementation("androidx.credentials:credentials:1.6.0")
+    implementation(libs.credentials)
 }
