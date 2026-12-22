@@ -10,6 +10,7 @@ import androidx.test.uiautomator.Until
 import com.adm.privatephone.testing.control
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -205,10 +206,31 @@ class NotificationsTest : EmulatorTest() {
         ntfyApp("--ez drop true")
         find(By.textStartsWith("The ntfy app stopped"))
         awaitSubscriptions(0)
+        assertEquals(listOf("Notifications stopped"), notifications(1))
         press("Turn on")
         find(on)
+        notifications(0)
         push("text")
-        notifications(1)
+        assertEquals(listOf("New text"), notifications(1))
+    }
+
+    @Test
+    fun whenPushesStopWhileTheAppIsAwayANotificationSaysSoOnceAndTappingItLeadsToTheFix() {
+        approved()
+        turnOn()
+        press("Back")
+        find(ready("Refresh"))
+        leave()
+        ntfyApp("--ez drop true")
+        assertEquals(listOf("Notifications stopped"), notifications(1))
+        device.openNotification()
+        find(By.text("Notifications stopped")).click()
+        find(notWorking)
+        notifications(0)
+        turnOn()
+        leave()
+        push("text")
+        assertEquals(listOf("New text"), notifications(1))
     }
 
     @Test
@@ -230,6 +252,19 @@ class NotificationsTest : EmulatorTest() {
     }
 
     @Test
+    fun aPushThisAppDoesNotUnderstandSaysSoAndLaterOnesStillNotify() {
+        approved()
+        turnOn()
+        control(CONTROL, "pushUnknown")
+        find(By.textStartsWith("Something arrived that this app doesn't understand"))
+        find(on)
+        awaitSubscriptions(1)
+        leave()
+        push("text")
+        assertEquals(listOf("New text"), notifications(1))
+    }
+
+    @Test
     fun signingOutEndsThePushesOnTheServer() {
         approved()
         turnOn()
@@ -244,10 +279,13 @@ class NotificationsTest : EmulatorTest() {
         approved()
         turnOn()
         press("Back")
+        val address = control(CONTROL, "subscriptions").jsonArray.single().jsonObject.getValue("endpoint")
         control(CONTROL, "endSessions")
         press("Sign out")
         find(By.text("Your session ended. Sign in again."))
         push("text")
+        // The server still pushes to that address and ntfy has it, so only the phone can have ended it.
+        assertEquals(1, control(CONTROL, "kept", buildJsonObject { put("endpoint", address) }).jsonArray.size)
         SystemClock.sleep(5_000)
         assertEquals(emptyList<String>(), notifications(0))
     }

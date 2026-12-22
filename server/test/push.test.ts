@@ -246,8 +246,8 @@ test("on this server's ntfy, only a UnifiedPush address is a push endpoint", asy
 });
 
 /** A signed-in session whose device is approved, or pending. */
-async function deviceSession(approved = true) {
-  const api = await signedInApi(admin, base);
+async function deviceSession(approved = true, at = base) {
+  const api = await signedInApi(admin, at);
   const id = randomBytes(16).toString("base64url").slice(0, 22);
   await admin.query(
     approved
@@ -291,6 +291,50 @@ test("the phone subscribes with its address on this server's ntfy; one on anothe
   assert.deepEqual(await stored(), [{ endpoint: PHONE, device_id: id }]);
   await assert.rejects(api.post("/api/push/subscribe", subscriptionJson(PHONE.replace("ntfy.example.com", "ntfy.sh"))), /https:\/\/ntfy\.example\.com/);
   assert.deepEqual(await stored(), [{ endpoint: PHONE, device_id: id }]);
+});
+
+test("the phone is told at once when this server can't push to it through ntfy, and what it had stays", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  let answer: number | Error = 200;
+  const asked: unknown[] = [];
+  const push = pusher(pool, newVapidKey(), ORIGIN, NTFY, async (url, { method, headers, redirect }) => {
+    asked.push({ url, method, headers, redirect });
+    if (answer instanceof Error) throw answer;
+    return new Response(null, { status: answer });
+  });
+  const real = await serveApp(pool, NO_TWILIO, undefined, push);
+  try {
+    const { api, id } = await deviceSession(true, real.base);
+    const before = [{ endpoint: PHONE, device_id: id }];
+    await api.post("/api/push/subscribe", subscriptionJson(PHONE));
+    assert.deepEqual(await stored(), before);
+    const login = `Basic ${Buffer.from(`server:${NTFY.password}`).toString("base64")}`;
+    assert.deepEqual(asked, [{ url: `${NTFY.origin}/v1/account`, method: "GET", headers: { authorization: login }, redirect: "error" }]);
+    const newer = subscriptionJson(PHONE.replace("AbC", "XyZ"));
+    for (const [failure, message] of [
+      [401, "ntfy refused this server's password. The file ntfy-server-password and NTFY_SERVER_HASH must be for the same one."],
+      [503, "ntfy answered this server with an error (503)."],
+      [new Error("connection reset"), "This server can't reach ntfy: connection reset"],
+    ] as const) {
+      answer = failure;
+      errors.mockClear();
+      await assert.rejects(api.post("/api/push/subscribe", newer), { status: 502, message });
+      assert.deepEqual(JSON.parse(errors.mock.calls[0]?.[0]), { event: "ntfy_unusable", message });
+      assert.deepEqual(await stored(), before);
+    }
+    // A browser's push service has nothing to do with ntfy, and never sees its password.
+    asked.length = 0;
+    await api.post("/api/push/subscribe", subscriptionJson(`${FCM}/browser`));
+    assert.deepEqual(asked, []);
+    assert.deepEqual(await stored(), [{ endpoint: `${FCM}/browser`, device_id: id }]);
+  } finally {
+    real.server.close();
+  }
+});
+
+test("the database itself refuses a push address that isn't https", async () => {
+  await assert.rejects(subscribeDirect(PHONE.replace("https:", "http:")), /push_subscriptions_endpoint_check/);
+  assert.deepEqual(await stored(), []);
 });
 
 test("subscribes racing from one device leave exactly one subscription and never fail", async () => {
@@ -349,7 +393,7 @@ interface Sent {
 function fakePushService(answer: (url: string) => number | Error) {
   const sent: Sent[] = [];
   const fetchFn: PushFetch = async (url, init) => {
-    sent.push({ url, headers: init.headers, body: Buffer.from(init.body) });
+    sent.push({ url, headers: init.headers, body: Buffer.from(init.body!) });
     const a = answer(url);
     if (a instanceof Error) throw a;
     return new Response(null, { status: a });

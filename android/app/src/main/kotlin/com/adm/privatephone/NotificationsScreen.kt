@@ -33,14 +33,12 @@ fun NotificationsScreen(model: PhoneViewModel, onTurnOn: () -> Unit) {
     ) {
         TextButton(onClick = { model.showNotifications(false) }) { Text(stringResource(R.string.back)) }
         Text(stringResource(R.string.notifications), style = MaterialTheme.typography.headlineMedium)
+        model.pushProblem?.let { Problem(it) }
         if (model.missing.isEmpty()) Text(stringResource(R.string.notifications_ready))
         for (need in model.missing) {
             when (need) {
                 Need.PERMISSION -> Fix(R.string.notifications_blocked, R.string.notification_settings) { context.openNotificationSettings() }
-                Need.ADDRESS -> {
-                    model.pushProblem?.let { Problem(it) }
-                    Fix(R.string.notifications_off, R.string.turn_on, onTurnOn)
-                }
+                Need.ADDRESS -> Fix(R.string.notifications_off, R.string.turn_on, onTurnOn)
                 Need.APP_BATTERY -> Fix(R.string.app_battery, R.string.app_settings) { context.openAppSettings(context.packageName) }
                 Need.NTFY_BATTERY -> Fix(R.string.ntfy_battery, R.string.ntfy_settings) {
                     // Asked again: the ntfy app may have been removed since this screen was drawn.

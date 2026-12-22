@@ -36,7 +36,7 @@ class PhoneApp : Application() {
 
     private val savedPushes by lazy { SavedPushes(this) }
     val pushStatus: StateFlow<PushStatus> get() = savedPushes.changes
-    val pushes by lazy { Pushes(api, savedPushes, BuildConfig.APP_ORIGIN) }
+    val pushes by lazy { Pushes(api, savedPushes, BuildConfig.APP_ORIGIN, notices::stopped) }
     val notices by lazy { Notices(this) }
 
     private val newArrivals = MutableSharedFlow<Arrival>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)

@@ -4,12 +4,14 @@ import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.arbitrary.boolean
 import io.kotest.property.arbitrary.element
+import io.kotest.property.arbitrary.list
 import io.kotest.property.arbitrary.orNull
 import io.kotest.property.arbitrary.string
 import io.kotest.property.checkAll
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -33,7 +35,13 @@ class PushTest {
 
     private fun subscriptions(): List<JsonObject> = Harness.call("subscriptions").jsonArray.map { it as JsonObject }
 
-    private fun pushes(phone: Phone, store: PushStore) = Pushes(phone.api, store, Harness.origin)
+    /** What the phone was told: true when its pushes stopped, false when they came back. */
+    private val told = mutableListOf<Boolean>()
+
+    private fun pushes(phone: Phone, store: PushStore) = Pushes(phone.api, store, Harness.origin, told::add)
+
+    private fun unreachable(store: PushStore) =
+        Pushes(ServerApi("http://127.0.0.1:1", MemorySession("kept")), store, "http://127.0.0.1:1", told::add)
 
     private fun approvedPhone() = Phone().also { it.approved() }
 
@@ -58,8 +66,7 @@ class PushTest {
             store.status,
         )
         store.status = ON
-        val nowhere = Pushes(ServerApi("http://127.0.0.1:1", MemorySession("kept")), store, "http://127.0.0.1:1")
-        val unreachable = assertFails<UnreachableException> { nowhere.address(ADDRESS, p256dh, auth) }
+        val unreachable = assertFails<UnreachableException> { unreachable(store).address(ADDRESS, p256dh, auth) }
         assertEquals(PushStatus(on = false, problem = "Can't reach http://127.0.0.1:1: ${unreachable.message}"), store.status)
         assertEquals(emptyList<JsonObject>(), subscriptions())
     }
@@ -89,7 +96,7 @@ class PushTest {
     @Test
     fun `a drop the server can't be told about still shows on the phone`() {
         val store = MemoryPushStore(ON)
-        assertFails<UnreachableException> { Pushes(ServerApi("http://127.0.0.1:1", MemorySession("kept")), store, "x").dropped() }
+        assertFails<UnreachableException> { unreachable(store).dropped() }
         assertEquals(PushStatus(on = false, problem = "The ntfy app stopped this phone's notifications. Turn them on again."), store.status)
     }
 
@@ -120,13 +127,77 @@ class PushTest {
     }
 
     @Test
+    fun `the phone is told once when its pushes stop, even if the server can't be, and again when they are back`() {
+        val store = MemoryPushStore()
+        val pushes = pushes(approvedPhone(), store)
+        val stops = listOf(
+            { pushes.dropped() },
+            { pushes.unreadable() },
+            { assertFails<UnreachableException> { unreachable(store).dropped() } },
+            { assertFails<UnreachableException> { unreachable(store).unreadable() } },
+            { assertFails<PushException> { pushes.address(ADDRESS, null, null) } },
+        )
+        for (stop in stops) {
+            pushes.address(ADDRESS, p256dh, auth)
+            told.clear()
+            stop()
+            stop()
+            assertEquals(listOf(true), told)
+            pushes.address(ADDRESS, p256dh, auth)
+            assertEquals(listOf(true, false), told)
+        }
+    }
+
+    @Test
+    fun `the phone is told that its pushes stopped only if they were on, and never for what the person did`() = property {
+        val store = MemoryPushStore()
+        val pushes = pushes(Phone(signedIn = false), store)
+        val news = listOf<() -> Unit>({ pushes.refused("NETWORK") }, { pushes.unavailable() })
+        val person = listOf<() -> Unit>({ pushes.asked() }, { store.status = ON }, { store.status = OFF })
+        checkAll(200, Arb.list(Arb.element(news + person), 1..12)) { steps ->
+            store.status = OFF
+            for (step in steps) {
+                val stops = store.status.on && step in news
+                told.clear()
+                step()
+                assertEquals(if (stops) listOf(true) else emptyList(), told)
+            }
+        }
+    }
+
+    @Test
+    fun `signing out isn't told as pushes that stopped`() {
+        val phone = approvedPhone()
+        val pushes = pushes(phone, MemoryPushStore())
+        pushes.address(ADDRESS, p256dh, auth)
+        told.clear()
+        pushes.signOut(Account(phone.api, phone.key, "Test phone").place())
+        assertEquals(emptyList<Boolean>(), told)
+    }
+
+    @Test
     fun `a push says what arrived, and one that can't be read is refused`() {
         val pushes = pushes(Phone(signedIn = false), MemoryPushStore())
         val text = """{"kind":"text"}""".encodeToByteArray()
         assertEquals(Arrival.TEXT, pushes.arrival(text, decrypted = true))
         assertEquals(Arrival.CALL, pushes.arrival("""{"kind":"call"}""".encodeToByteArray(), decrypted = true))
         assertFails<PushException>("A push wasn't encrypted for this phone.") { pushes.arrival(text, decrypted = false) }
-        for (content in listOf("""{"kind":"x"}""".encodeToByteArray(), ByteArray(3))) assertFails<Exception> { pushes.arrival(content, decrypted = true) }
+        for (content in listOf("""{"kind":"x"}""".encodeToByteArray(), ByteArray(3))) {
+            val e = assertFails<Exception> { pushes.arrival(content, decrypted = true) }
+            assertFalse(e is PushException, "it was encrypted for this phone, so its keys still work")
+        }
+    }
+
+    @Test
+    fun `a push this app doesn't understand is a problem to show, and the address stays`() {
+        val store = MemoryPushStore()
+        val pushes = pushes(approvedPhone(), store)
+        pushes.address(ADDRESS, p256dh, auth)
+        told.clear()
+        pushes.unknown()
+        assertEquals(PushStatus(on = true, problem = "Something arrived that this app doesn't understand. It may need an update."), store.status)
+        assertEquals(1, subscriptions().size)
+        assertEquals(emptyList<Boolean>(), told)
     }
 
     @Test

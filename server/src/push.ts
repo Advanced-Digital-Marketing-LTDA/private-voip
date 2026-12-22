@@ -25,7 +25,7 @@ export type PushKind = "text" | "call";
 /** How the app reaches push services; the global fetch in production. */
 export type PushFetch = (
   url: string,
-  init: { method: "POST"; headers: Record<string, string>; body: Uint8Array<ArrayBuffer>; redirect: "error"; signal: AbortSignal },
+  init: { method: "GET" | "POST"; headers: Record<string, string>; body?: Uint8Array<ArrayBuffer>; redirect: "error"; signal: AbortSignal },
 ) => Promise<Response>;
 
 /** How long a push service keeps a push for a browser that's offline, and how urgent it is. */
@@ -188,9 +188,14 @@ export async function deleteSubscriptions(db: pg.Pool, deviceId: string): Promis
 export interface Pusher {
   /** The VAPID public key, base64url: the browser's applicationServerKey. */
   readonly publicKey: string;
+  /** Throws a ReachError if this server can't push to that address now, as far as it can tell without a push. */
+  checkReach(endpoint: string): Promise<void>;
   /** Pushes to every subscribed device. Never throws: failures are logged. */
   notify(kind: PushKind): Promise<void>;
 }
+
+/** Why this server can't push to a phone, said to the person who holds it. */
+export class ReachError extends Error {}
 
 /** This server's own ntfy, and the password of its user `server` there. */
 export interface Ntfy {
@@ -200,7 +205,7 @@ export interface Ntfy {
 
 /** `subject` is the app's origin: the contact push services see in the VAPID token. */
 export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, fetchFn: PushFetch, now: () => Date = () => new Date()): Pusher {
-  const ntfyLogin = Buffer.from(`server:${ntfy.password}`).toString("base64");
+  const ntfyAuthorization = "Basic " + Buffer.from(`server:${ntfy.password}`).toString("base64");
 
   async function sendOne(sub: Subscription, kind: PushKind): Promise<void> {
     const { ttl, urgency } = DELIVERY[kind];
@@ -208,7 +213,7 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
     const res = await fetchFn(sub.endpoint, {
       method: "POST",
       headers: {
-        authorization: toNtfy ? `Basic ${ntfyLogin}` : vapidAuthorization(key, sub.endpoint, subject, now()),
+        authorization: toNtfy ? ntfyAuthorization : vapidAuthorization(key, sub.endpoint, subject, now()),
         "content-encoding": "aes128gcm",
         "content-type": "application/octet-stream",
         ttl: String(ttl),
@@ -234,6 +239,24 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
 
   return {
     publicKey: b64url(key.publicKey),
+    async checkReach(endpoint) {
+      if (!isNtfyEndpoint(endpoint, ntfy.origin)) return;
+      let res: Response;
+      try {
+        res = await fetchFn(`${ntfy.origin}/v1/account`, {
+          method: "GET",
+          headers: { authorization: ntfyAuthorization },
+          redirect: "error",
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        });
+      } catch (err) {
+        throw new ReachError(`This server can't reach ntfy: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (res.status === 401) {
+        throw new ReachError("ntfy refused this server's password. The file ntfy-server-password and NTFY_SERVER_HASH must be for the same one.");
+      }
+      if (!res.ok) throw new ReachError(`ntfy answered this server with an error (${res.status}).`);
+    },
     async notify(kind) {
       try {
         const rows = await db.query<{ endpoint: string; p256dh: Buffer; auth: Buffer }>(

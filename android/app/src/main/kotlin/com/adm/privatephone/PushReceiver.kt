@@ -1,6 +1,7 @@
 package com.adm.privatephone
 
 import android.util.Log
+import com.adm.privatephone.core.PushException
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
@@ -19,13 +20,16 @@ class PushReceiver : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         val arrival = try {
             app.pushes.arrival(message.content, message.decrypted)
-        } catch (e: Exception) {
+        } catch (e: PushException) {
             Log.e("PrivatePhone", "A push couldn't be read", e)
             // An address whose pushes can't be read is no use: turning notifications on makes another, with new keys.
             return app.keepUp {
                 UnifiedPush.unregister(app)
                 unreadable()
             }
+        } catch (e: Exception) {
+            Log.e("PrivatePhone", "A push wasn't understood", e)
+            return app.keepUp { unknown() }
         }
         app.arrived(arrival)
     }

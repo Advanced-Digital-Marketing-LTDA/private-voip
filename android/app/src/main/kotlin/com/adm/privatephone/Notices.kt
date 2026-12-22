@@ -11,14 +11,21 @@ import com.adm.privatephone.core.Arrival
 /** How long the server lets a call ring (server/src/voice.ts). */
 private const val RING_MS = 30_000L
 
-/** The notifications. They say that a text or a call came in, and nothing else. */
+/** Every notification there is. The ids stay as they are: Android keeps the person's settings for a channel under its id. */
+private enum class Notice(val title: Int, val channel: Int, val category: String) {
+    TEXT(R.string.new_text, R.string.texts, Notification.CATEGORY_MESSAGE),
+    CALL(R.string.incoming_call, R.string.calls, Notification.CATEGORY_CALL),
+    STOPPED(R.string.notifications_stopped, R.string.problems, Notification.CATEGORY_ERROR),
+}
+
+/** The notifications. They say that a text or a call came in, or that no more will come, and nothing else. */
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
-        for (arrival in Arrival.entries) {
+        for (notice in Notice.entries) {
             manager.createNotificationChannel(
-                NotificationChannel(arrival.name, context.getString(name(arrival)), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(notice.name, context.getString(notice.channel), NotificationManager.IMPORTANCE_HIGH),
             )
         }
     }
@@ -27,31 +34,29 @@ class Notices(private val context: Context) {
     val allowed: Boolean
         get() = manager.areNotificationsEnabled() && manager.notificationChannels.none { it.importance == NotificationManager.IMPORTANCE_NONE }
 
-    fun show(arrival: Arrival) {
+    fun show(arrival: Arrival) = when (arrival) {
+        Arrival.TEXT -> post(Notice.TEXT)
+        Arrival.CALL -> post(Notice.CALL) { setTimeoutAfter(RING_MS) }
+    }
+
+    /** Says that notifications stopped, or takes that back once they're on again. */
+    fun stopped(stopped: Boolean) = if (stopped) post(Notice.STOPPED) else manager.cancel(Notice.STOPPED.ordinal)
+
+    fun clear() = manager.cancelAll()
+
+    private fun post(notice: Notice, more: Notification.Builder.() -> Unit = {}) {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val notice = Notification.Builder(context, arrival.name)
+        val notification = Notification.Builder(context, notice.name)
             .setSmallIcon(R.drawable.ic_app_foreground)
-            .setContentTitle(context.getString(title(arrival)))
-            .setCategory(if (arrival == Arrival.CALL) Notification.CATEGORY_CALL else Notification.CATEGORY_MESSAGE)
+            .setContentTitle(context.getString(notice.title))
+            .setCategory(notice.category)
             // There's nothing in it to hide on a locked screen.
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .apply { if (arrival == Arrival.CALL) setTimeoutAfter(RING_MS) }
+            .apply(more)
             .build()
         // One of each kind: a newer one takes the older one's place, and sounds again.
-        manager.notify(arrival.ordinal, notice)
-    }
-
-    fun clear() = manager.cancelAll()
-
-    private fun title(arrival: Arrival) = when (arrival) {
-        Arrival.TEXT -> R.string.new_text
-        Arrival.CALL -> R.string.incoming_call
-    }
-
-    private fun name(arrival: Arrival) = when (arrival) {
-        Arrival.TEXT -> R.string.texts
-        Arrival.CALL -> R.string.calls
+        manager.notify(notice.ordinal, notification)
     }
 }

@@ -18,7 +18,7 @@ enum class Arrival(private val kind: String) {
     }
 }
 
-/** Whether the server knows where this phone's pushes go, and what went wrong if it doesn't. */
+/** Whether the server knows where this phone's pushes go, and what went wrong with them, if anything did. */
 data class PushStatus(val on: Boolean, val problem: String?)
 
 /** Keeps the status while the app isn't running. */
@@ -31,11 +31,17 @@ class PushException(message: String) : Exception(message)
 /**
  * This phone's pushes. The ntfy app makes an address for them and passes on what arrives there;
  * the server pushes to that address. Every problem is kept in the status, for the screen, and
- * thrown when there's an error behind it.
+ * thrown when there's an error behind it. `tell` hears when pushes that were on stop without the
+ * person's doing, since they'd miss texts without knowing, and when pushes are on again.
  */
-class Pushes(private val api: ServerApi, private val store: PushStore, private val origin: String) {
+class Pushes(
+    private val api: ServerApi,
+    private val store: PushStore,
+    private val origin: String,
+    private val tell: (stopped: Boolean) -> Unit,
+) {
     /** The person asked for notifications: any earlier problem is over, and the ntfy app's answer is next. */
-    fun asked() = off("Waiting for the ntfy app to answer. If it doesn't, open it, then turn notifications on again.")
+    fun asked() = turnedOff("Waiting for the ntfy app to answer. If it doesn't, open it, then turn notifications on again.")
 
     fun noDistributor() = off("No app was chosen to deliver notifications. Install ntfy, then turn them on again.")
 
@@ -49,6 +55,7 @@ class Pushes(private val api: ServerApi, private val store: PushStore, private v
             throw e
         }
         store.status = PushStatus(on = true, problem = null)
+        tell(false)
     }
 
     /** The ntfy app gave no address; `reason` is the name of UnifiedPush's FailedReason. */
@@ -69,16 +76,21 @@ class Pushes(private val api: ServerApi, private val store: PushStore, private v
     /** The ntfy app will give the address again once its server is back. */
     fun unavailable() = off("The ntfy app can't reach its server. Notifications come back when it can.")
 
-    /** What a push says arrived. */
+    /** What a push says arrived. Throws a PushException if this phone's keys don't open it. */
     fun arrival(content: ByteArray, decrypted: Boolean): Arrival {
         if (!decrypted) throw PushException("A push wasn't encrypted for this phone.")
         return Arrival.parse(content)
     }
 
-    /** A push came that arrival() refused: what the server sends to this address is lost, so it must stop. */
+    /** A push came that this phone's keys don't open: what the server sends to this address is lost, so it must stop. */
     fun unreadable() {
         off("Something arrived that this phone couldn't read. Turn notifications on again.")
         api.unsubscribe()
+    }
+
+    /** A push came that opens but says something else, as a newer server's could: the address still works. */
+    fun unknown() {
+        store.status = store.status.copy(problem = "Something arrived that this app doesn't understand. It may need an update.")
     }
 
     /**
@@ -92,6 +104,11 @@ class Pushes(private val api: ServerApi, private val store: PushStore, private v
     }
 
     private fun off(problem: String) {
+        if (store.status.on) tell(true)
+        turnedOff(problem)
+    }
+
+    private fun turnedOff(problem: String) {
         store.status = PushStatus(on = false, problem = problem)
     }
 }

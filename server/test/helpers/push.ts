@@ -6,6 +6,7 @@ export function recordPushes(): Pusher & { readonly kinds: PushKind[] } {
   return {
     kinds,
     publicKey: "BAAA",
+    checkReach: () => Promise.resolve(),
     notify(kind) {
       kinds.push(kind);
       return Promise.resolve();

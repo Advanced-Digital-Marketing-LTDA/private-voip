@@ -15,7 +15,7 @@ import { loadConfig } from "../../server/dist/src/config.js";
 import { KEYS_SCRIPT } from "../../server/dist/src/keysClient.js";
 import { mediaHost } from "../../server/dist/src/mediaHost.js";
 import { migrate } from "../../server/dist/src/migrate.js";
-import { pusher, vapidKeyFromPem } from "../../server/dist/src/push.js";
+import { encryptPayload, pusher, vapidKeyFromPem } from "../../server/dist/src/push.js";
 import { seal } from "../../server/dist/src/sealed.js";
 import { mediaAad, mediaPlaintext, messageAad, storeInbound } from "../../server/dist/src/texts.js";
 import { TWILIO, VOICE } from "../../server/dist/test/helpers/twilio.js";
@@ -79,6 +79,12 @@ async function browser() {
 }
 
 const basic = (user, password) => "Basic " + Buffer.from(`${user}:${password}`).toString("base64");
+
+async function postToNtfy(endpoint, body) {
+  const headers = { authorization: basic("server", process.env.NTFY_SERVER_PASSWORD), "content-encoding": "aes128gcm" };
+  const res = await fetch(endpoint, { method: "POST", headers, body });
+  if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
+}
 
 let web = null;
 const commands = {
@@ -153,10 +159,12 @@ const commands = {
   },
   /** Pushes something that isn't encrypted to every subscribed device, as a server gone wrong could. */
   async pushUnreadable() {
-    const authorization = basic("server", process.env.NTFY_SERVER_PASSWORD);
-    for (const { endpoint } of await commands.subscriptions()) {
-      const res = await fetch(endpoint, { method: "POST", headers: { authorization }, body: "not encrypted" });
-      if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
+    for (const { endpoint } of await commands.subscriptions()) await postToNtfy(endpoint, "not encrypted");
+  },
+  /** Pushes a kind this app doesn't know to every subscribed device, as a newer server could. */
+  async pushUnknown() {
+    for (const { endpoint, p256dh, auth } of await commands.subscriptions()) {
+      await postToNtfy(endpoint, encryptPayload(Buffer.from('{"kind":"later"}'), Buffer.from(p256dh, "base64url"), Buffer.from(auth, "base64url")));
     }
   },
   /** The messages ntfy still has for an address, read as the phone's user. */

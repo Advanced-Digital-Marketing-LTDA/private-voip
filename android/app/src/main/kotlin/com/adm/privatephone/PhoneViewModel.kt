@@ -102,7 +102,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     var missing by mutableStateOf(emptyList<Need>())
         private set
 
-    /** Why notifications are off, if anything went wrong. */
+    /** What went wrong with notifications, if anything did. */
     var pushProblem by mutableStateOf<String?>(null)
         private set
 

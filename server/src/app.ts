@@ -19,7 +19,7 @@ import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
 import { TOKEN, type MediaHost } from "./mediaHost.js";
-import { deleteSubscriptions, parseSubscription, saveSubscription, SubscriptionError, type Pusher } from "./push.js";
+import { deleteSubscriptions, parseSubscription, ReachError, saveSubscription, SubscriptionError, type Pusher } from "./push.js";
 import { PUSH_SCRIPT, SERVICE_WORKER_SCRIPT } from "./pushClient.js";
 import {
   E164,
@@ -456,6 +456,13 @@ export function createApp(
         } catch (err) {
           if (err instanceof SubscriptionError) throw new HttpError(400, err.message);
           throw err;
+        }
+        try {
+          await push.checkReach(sub.endpoint);
+        } catch (err) {
+          if (!(err instanceof ReachError)) throw err;
+          console.error(JSON.stringify({ event: "ntfy_unusable", message: err.message }));
+          throw new HttpError(502, err.message);
         }
         await saveSubscription(db, device, sub);
         json(res, 200, { ok: true });

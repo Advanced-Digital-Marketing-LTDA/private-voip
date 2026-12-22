@@ -345,7 +345,7 @@ Then open **Private phone** and press **Sign in with a passkey**. The first time
 
 ### Notifications on the phone
 
-The app server pushes to your own `ntfy` service, the ntfy app on the phone receives the push, and the app shows **New text** or **Incoming call** and nothing else. The push is the same as for browsers: `{"kind":"text"}` or `{"kind":"call"}`, encrypted for the app, so neither ntfy nor the ntfy app can read it. `ntfy` keeps a text's push in memory for 24 hours for a phone that is offline, and doesn't keep a call's.
+The app server pushes to your own `ntfy` service, the ntfy app on the phone receives the push, and the app shows **New text** or **Incoming call** and nothing else. If the pushes stop without your doing, it shows **Notifications stopped**; open the app and its **Notifications** screen says why. The push is the same as for browsers: `{"kind":"text"}` or `{"kind":"call"}`, encrypted for the app, so neither ntfy nor the ntfy app can read it. `ntfy` keeps a text's push in memory for 24 hours for a phone that is offline, and doesn't keep a call's.
 
 Before the deploy, as root on the server with the encrypted volume open, save the password of ntfy's `server` user (the one `NTFY_SERVER_HASH` was made from). The app doesn't start without this file:
 
@@ -362,6 +362,6 @@ After the deploy, on the phone:
 
 1. In the ntfy app's settings, set the default server to `https://NTFY_HOST`. The user `phone` must be saved there for that server; the unlock reminder already uses it.
 2. In **Private phone**, open **Notifications** and press **Turn on**. The screen names anything that still keeps notifications away, with a button to the setting that fixes it.
-3. Lock the phone and text the number: it shows **New text**. `select count(*) from app.push_subscriptions` counts one more row. If nothing shows, look for `push_refused` in the app's log: 401 means the password file doesn't match `NTFY_SERVER_HASH`, and 404 means `ntfy` isn't running.
+3. Lock the phone and text the number: it shows **New text**. `select count(*) from app.push_subscriptions` counts one more row. If the password file doesn't match `NTFY_SERVER_HASH`, or the server can't reach `ntfy`, **Turn on** says so. If nothing shows, look for `push_refused` in the app's log, with the status `ntfy` answered.
 
 **Sign out** in the app also ends its pushes. If the ntfy app's default server changes, press **Turn on** again after removing this phone's subscription in the ntfy app.
