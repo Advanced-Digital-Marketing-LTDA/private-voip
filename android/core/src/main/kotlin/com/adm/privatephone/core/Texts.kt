@@ -1,5 +1,6 @@
 package com.adm.privatephone.core
 
+import java.io.InputStream
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -20,22 +21,82 @@ data class Text(
 }
 
 /** Texts with one other number, oldest first. */
-data class Conversation(val number: String, val texts: List<Text>)
+data class Conversation(val number: String, val texts: List<Text>) {
+    /** The last text, as the list of conversations shows it. */
+    val preview: String
+        get() {
+            val last = texts.last()
+            val what = if (last.body.isEmpty() && last.numMedia > 0) "Picture" else last.body
+            return if (last.inbound) what else "You: $what"
+        }
+}
 
 /** A file of a text, opened. */
 class MediaFile(val contentType: String, val data: ByteArray) {
     /** Plain raster pictures are shown; anything else can only be saved. */
     val isPicture: Boolean get() = contentType in SHOWN_TYPES
 
+    /** The name file n is saved under; the ending comes from this list, never from the sender. */
+    fun fileName(n: Int): String = "attachment-${n + 1}" + EXTENSIONS[contentType].orEmpty()
+
     private companion object {
-        val SHOWN_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp")
+        val SHOWN_TYPES = setOf(JPEG, PNG, GIF, "image/webp", "image/bmp")
+        val EXTENSIONS = mapOf(
+            JPEG to ".jpg",
+            PNG to ".png",
+            GIF to ".gif",
+            "image/webp" to ".webp",
+            "image/bmp" to ".bmp",
+            "video/mp4" to ".mp4",
+            "audio/mpeg" to ".mp3",
+            "application/pdf" to ".pdf",
+            "text/vcard" to ".vcf",
+        )
     }
 }
 
 class InputException(message: String) : Exception(message)
 
+/** Opened files kept in memory up to a limit in bytes: the ones unseen for longest go first. */
+class OpenFiles(private val limitBytes: Long) {
+    private val files = LinkedHashMap<String, MediaFile>()
+    private var bytes = 0L
+
+    @Synchronized
+    fun get(id: String): MediaFile? = files.remove(id)?.also { files[id] = it }
+
+    /** Keeps a file that isn't here yet. */
+    @Synchronized
+    fun put(id: String, file: MediaFile) {
+        if (file.data.size > limitBytes || files.putIfAbsent(id, file) != null) return
+        bytes += file.data.size
+        val oldest = files.values.iterator()
+        while (bytes > limitBytes) {
+            bytes -= oldest.next().data.size
+            oldest.remove()
+        }
+    }
+}
+
+/** Reads a chosen picture to send with the ones already attached; throws unless they all fit Twilio's limits. */
+fun readPicture(stream: InputStream, contentType: String?, attached: List<OutgoingFile>): OutgoingFile {
+    // One byte over the limit is enough to be refused, so a huge file is never read whole.
+    val picture = OutgoingFile(contentType.orEmpty(), stream.readNBytes(MAX_FILES_BYTES.toInt() + 1))
+    checkFiles((attached + picture).map { FileInfo(it.contentType, it.data.size.toLong()) })
+    return picture
+}
+
+/** The size a picture is drawn at: whole, in its own shape, with no side over the limit, never enlarged. */
+fun shownSize(width: Int, height: Int, limit: Int): Pair<Int, Int> {
+    val longest = maxOf(width, height)
+    if (longest <= limit) return width to height
+    fun scaled(side: Int) = maxOf(1, (side.toLong() * limit / longest).toInt())
+    return scaled(width) to scaled(height)
+}
+
 /** Texts for an approved device: the same steps as the web app's messages.js. */
 class Texts(private val api: ServerApi, private val key: AccountKey) {
+    private val opened = OpenFiles(MAX_OPEN_BYTES)
 
     /** Every stored text, as conversations: the latest first. */
     fun load(): List<Conversation> {
@@ -54,11 +115,15 @@ class Texts(private val api: ServerApi, private val key: AccountKey) {
 
     /** File n of a text; null while the server is still fetching it from Twilio. */
     fun media(sid: String, n: Int): MediaFile? {
+        val id = "$sid|$n"
+        opened.get(id)?.let { return it }
         val box = api.media(sid, n) ?: return null
-        val plain = SealedBox.open(key, box, Purpose.MEDIA, "$sid|$n".encodeToByteArray())
+        val plain = SealedBox.open(key, box, Purpose.MEDIA, id.encodeToByteArray())
         // One byte for the content type's length, the content type, then the file.
         val dataAt = 1 + (plain[0].toInt() and 0xff)
-        return MediaFile(plain.copyOfRange(1, dataAt).decodeToString(), plain.copyOfRange(dataAt, plain.size))
+        val file = MediaFile(plain.copyOfRange(1, dataAt).decodeToString(), plain.copyOfRange(dataAt, plain.size))
+        opened.put(id, file)
+        return file
     }
 
     /** Sends a text and returns the number it went to, in E.164 form. */
@@ -90,6 +155,7 @@ class Texts(private val api: ServerApi, private val key: AccountKey) {
 
     companion object {
         const val MAX_BODY_CHARS = 1600
+        private const val MAX_OPEN_BYTES = 64L * 1024 * 1024
     }
 }
 
@@ -112,7 +178,10 @@ fun normalizeNumber(typed: String): String {
 
 const val MAX_FILES = 10
 const val MAX_FILES_BYTES = 5L * 1024 * 1024
-private val SENDABLE_TYPES = setOf("image/jpeg", "image/png", "image/gif")
+private const val JPEG = "image/jpeg"
+private const val PNG = "image/png"
+private const val GIF = "image/gif"
+private val SENDABLE_TYPES = setOf(JPEG, PNG, GIF)
 
 class FileInfo(val contentType: String?, val size: Long)
 

@@ -4,6 +4,7 @@ import java.security.KeyPairGenerator
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -24,6 +25,9 @@ interface KeyHolder {
     /** The ECDH secret shared with another public key. */
     fun agree(otherRaw: ByteArray): ByteArray
 }
+
+class UnopenedException(cause: AEADBadTagException) :
+    Exception("Something from the server couldn't be opened: it was changed, or it isn't for this account.", cause)
 
 internal object Aes {
     const val IV_BYTES = 12
@@ -74,11 +78,15 @@ object SealedBox {
         return byteArrayOf(VERSION) + ephemeral + iv + Aes.encrypt(key, iv, plaintext, aad)
     }
 
-    /** Throws if anything doesn't match. */
+    /** Throws UnopenedException if anything doesn't match. */
     fun open(holder: KeyHolder, box: ByteArray, purpose: Purpose, aad: ByteArray): ByteArray {
         require(box.size >= BODY_AT + Aes.TAG_BYTES && box[0] == VERSION) { "not a sealed box" }
         val ephemeral = box.copyOfRange(1, IV_AT)
         val key = hkdf(holder.agree(ephemeral), ephemeral + holder.publicRaw, purpose.label)
-        return Aes.decrypt(key, box.copyOfRange(IV_AT, BODY_AT), box.copyOfRange(BODY_AT, box.size), aad)
+        try {
+            return Aes.decrypt(key, box.copyOfRange(IV_AT, BODY_AT), box.copyOfRange(BODY_AT, box.size), aad)
+        } catch (e: AEADBadTagException) {
+            throw UnopenedException(e)
+        }
     }
 }

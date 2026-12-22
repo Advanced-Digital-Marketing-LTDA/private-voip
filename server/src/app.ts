@@ -75,6 +75,8 @@ class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Names the reason for a client that has to act on it; the message is for people. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -368,7 +370,11 @@ export function createApp(
           if (!(err instanceof SendError)) throw err;
           console.error(JSON.stringify({ event: "twilio_text_refused", status: err.twilioStatus, code: err.code }));
           const code = err.code === null ? "" : ` (code ${err.code})`;
-          throw new HttpError(502, `Twilio didn't send it: ${err.message}${code}`);
+          // Only a 4xx is a refusal; after anything else, Twilio may have taken the text.
+          if (err.twilioStatus >= 400 && err.twilioStatus < 500) {
+            throw new HttpError(502, `Twilio didn't send it: ${err.message}${code}`, "not_sent");
+          }
+          throw new HttpError(502, `Twilio may or may not have sent it: ${err.message}${code}`);
         }
       },
     },
@@ -384,7 +390,7 @@ export function createApp(
         const n = query.get("n") ?? "";
         if (!MESSAGE_SID.test(sid) || !/^\d{1,4}$/.test(n)) throw new HttpError(400, "sid must be a message SID and n a file number");
         const sealed = await sealedMedia(db, sid, Number(n));
-        if (sealed === null) throw new HttpError(404, "This file isn't stored yet");
+        if (sealed === null) throw new HttpError(404, "This file isn't stored yet", "not_stored_yet");
         json(res, 200, { sealed: sealed.toString("base64url") });
       },
     },
@@ -611,7 +617,8 @@ export function createApp(
     handle(req, res) {
       dispatch(req, res).catch((err: unknown) => {
         if (err instanceof HttpError || err instanceof DeviceError) {
-          if (!res.headersSent) json(res, err.status, { error: err.message });
+          const code = err instanceof HttpError ? err.code : undefined;
+          if (!res.headersSent) json(res, err.status, { error: err.message, ...(code === undefined ? {} : { code }) });
           return;
         }
         console.error(JSON.stringify({ event: "request_error", message: String(err) }));

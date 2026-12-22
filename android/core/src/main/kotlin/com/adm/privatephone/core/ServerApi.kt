@@ -1,5 +1,6 @@
 package com.adm.privatephone.core
 
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.serialization.json.Json
@@ -14,8 +15,17 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/** The server's answer when it refuses a request; the message is the server's own. */
-class ApiException(val status: Int, message: String, cause: Throwable? = null) : Exception(message, cause)
+/** The server's answer when it refuses a request; the message and code are the server's own. */
+class ApiException(val status: Int, message: String, val code: String? = null, cause: Throwable? = null) : Exception(message, cause)
+
+/** The server couldn't be reached, or the connection dropped before its whole answer came. */
+open class UnreachableException(cause: IOException) : IOException(cause.message, cause)
+
+/** The connection was made before it dropped, so the server may have acted on the request. */
+private class LostAnswerException(cause: IOException) : UnreachableException(cause)
+
+/** Nothing says whether the text was sent. */
+class UnconfirmedException(override val cause: Exception) : Exception(cause)
 
 /** Where the app keeps its session token between runs. */
 interface SessionStore {
@@ -47,6 +57,8 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
     /** Ties a sign-in's answer to its question; needed only between the two calls. */
     @Volatile
     private var flow: String? = null
+
+    val hasSession: Boolean get() = session.token != null
 
     /** The WebAuthn request, as the JSON Android's Credential Manager takes. */
     fun loginOptions(): String = post("/api/auth/login/options", JsonObject(emptyMap())) { it.toString() }
@@ -120,10 +132,10 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
         get("/api/media?sid=$sid&n=$n") { it.text("sealed").fromBase64Url() }
     } catch (e: ApiException) {
         // Any other 404 means the request went wrong, not that the file is on its way.
-        if (e.status == HttpURLConnection.HTTP_NOT_FOUND && e.message == NOT_STORED_YET) null else throw e
+        if (e.status == HttpURLConnection.HTTP_NOT_FOUND && e.code == NOT_STORED_YET) null else throw e
     }
 
-    /** Returns the sent text's id. */
+    /** Returns the sent text's id. Throws UnconfirmedException unless the server said that it wasn't sent. */
     fun send(to: String, body: String, files: List<OutgoingFile>): String {
         val media: JsonArray = buildJsonArray {
             for (file in files) {
@@ -138,8 +150,16 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             put("body", body)
             put("media", media)
         }
-        // Twilio may take a while to accept pictures.
-        return post("/api/messages/send", request, SEND_TIMEOUT_MS) { it.text("sid") }
+        try {
+            // Twilio may take a while to accept pictures.
+            return post("/api/messages/send", request, SEND_TIMEOUT_MS) { it.text("sid") }
+        } catch (e: LostAnswerException) {
+            throw UnconfirmedException(e)
+        } catch (e: ApiException) {
+            // The server can fail after Twilio has taken the text, and so can a proxy in front of it.
+            if (e.status in REFUSED || e.code == NOT_SENT) throw e
+            throw UnconfirmedException(e)
+        }
     }
 
     /** Where pushes for this device go, and the keys that encrypt them. */
@@ -172,6 +192,8 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
 
     private fun <T> request(method: String, path: String, body: JsonObject?, timeoutMs: Int, read: (JsonObject) -> T): T {
         val connection = URI(origin + path).toURL().openConnection() as HttpURLConnection
+        val token = session.token
+        var connected = false
         try {
             connection.requestMethod = method
             connection.connectTimeout = TIMEOUT_MS
@@ -182,7 +204,7 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             connection.setRequestProperty("Accept", "application/json")
             // The server takes changes only from its own origin.
             connection.setRequestProperty("Origin", origin)
-            val cookies = listOfNotNull(session.token?.let { "$SESSION_COOKIE=$it" }, flow?.let { "$FLOW_COOKIE=$it" })
+            val cookies = listOfNotNull(token?.let { "$SESSION_COOKIE=$it" }, flow?.let { "$FLOW_COOKIE=$it" })
             if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies.joinToString("; "))
             if (body != null) {
                 connection.doOutput = true
@@ -191,17 +213,22 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
                 // Without a fixed length the connection sends the request again by itself when it
                 // drops before the answer, which could send a text twice.
                 connection.setFixedLengthStreamingMode(bytes.size)
+                connection.connect()
+                connected = true
                 connection.outputStream.use { it.write(bytes) }
             }
             val status = connection.responseCode
             val ok = status == HttpURLConnection.HTTP_OK
             val text = (if (ok) connection.inputStream else connection.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
             if (!ok) {
-                if (status == HttpURLConnection.HTTP_UNAUTHORIZED) session.token = null
+                // A late answer to an old request must not end a session that began since.
+                if (status == HttpURLConnection.HTTP_UNAUTHORIZED && session.token == token) session.token = null
                 throw refusal(status, text)
             }
             connection.headerFields.filterKeys { it.equals("Set-Cookie", ignoreCase = true) }.values.flatten().forEach(::keepCookie)
             return readAnswer(status, text, read)
+        } catch (e: IOException) {
+            throw if (connected) LostAnswerException(e) else UnreachableException(e)
         } finally {
             connection.disconnect()
         }
@@ -222,11 +249,17 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
         const val TIMEOUT_MS = 15_000
         const val SEND_TIMEOUT_MS = 60_000
 
-        /** What the server says of a file it knows of but hasn't fetched (GET /api/media in server/src/app.ts). */
-        const val NOT_STORED_YET = "This file isn't stored yet"
+        /** The server's code for a file it doesn't have (GET /api/media in server/src/app.ts). */
+        const val NOT_STORED_YET = "not_stored_yet"
+
+        /** The server turns these requests down before it calls Twilio. */
+        val REFUSED = 400..499
+
+        /** The server's code when Twilio refused the text (POST /api/messages/send). */
+        const val NOT_SENT = "not_sent"
 
         fun <T> readAnswer(status: Int, text: String, read: (JsonObject) -> T): T {
-            fun unreadable(cause: Exception) = ApiException(status, "The server's answer couldn't be read.", cause)
+            fun unreadable(cause: Exception) = ApiException(status, "The server's answer couldn't be read.", cause = cause)
             try {
                 return read(Json.parseToJsonElement(text).jsonObject)
             } catch (e: IllegalArgumentException) {
@@ -238,10 +271,14 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             }
         }
 
-        /** The server explains itself as {"error": "..."}; a proxy in front of it answers with a page. */
+        /** The server explains itself as {"error": "...", "code": "..."}, the code only for some; a proxy in front of it answers with a page. */
         fun refusal(status: Int, text: String): ApiException {
-            val error = runCatching { Json.parseToJsonElement(text).jsonObject.getValue("error").jsonPrimitive.content }
-            return ApiException(status, error.getOrElse { "The server answered with an error ($status)." }, error.exceptionOrNull())
+            val answer = runCatching {
+                val json = Json.parseToJsonElement(text).jsonObject
+                json.getValue("error").jsonPrimitive.content to json["code"]?.jsonPrimitive?.content
+            }
+            val (message, code) = answer.getOrElse { "The server answered with an error ($status)." to null }
+            return ApiException(status, message, code, answer.exceptionOrNull())
         }
     }
 }

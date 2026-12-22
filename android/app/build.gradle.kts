@@ -36,8 +36,8 @@ android {
         // Android 14: the first whose own Credential Manager brings passkeys without Google Play services.
         minSdk = 34
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
         // The app's half of the link between it and the site; the site's half is /.well-known/assetlinks.json.

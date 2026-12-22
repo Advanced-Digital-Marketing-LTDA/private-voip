@@ -36,7 +36,7 @@ let sent = [];
 let refuse = null;
 const twilio = async (url, init) => {
   if (!url.endsWith("/Messages.json") || init.method !== "POST") throw new Error(`unexpected Twilio call ${init.method} ${url}`);
-  if (refuse !== null) return new Response(JSON.stringify(refuse), { status: 400 });
+  if (refuse !== null) return new Response(JSON.stringify(refuse), { status: refuse.status ?? 400 });
   const form = new URLSearchParams(init.body);
   sent.push({ to: form.get("To"), body: form.get("Body"), files: form.getAll("MediaUrl").length });
   return new Response(JSON.stringify({ sid: `SM${randomBytes(16).toString("hex")}`, status: "queued" }), { status: 201 });
@@ -135,6 +135,9 @@ const commands = {
   },
   async refuse(answer) {
     refuse = answer;
+  },
+  async accept() {
+    refuse = null;
   },
   sent: async () => sent,
   subscriptions: async () =>

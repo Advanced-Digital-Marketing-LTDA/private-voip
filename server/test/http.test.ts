@@ -166,7 +166,11 @@ test("a file of a text is asked for by its SID and a number of 1 to 4 digits", a
     assert.equal(await status(request(`/api/media?sid=${sid}&n=${encodeURIComponent(n)}`, { cookie })), 400, n);
   }
   for (const n of ["0", "12", "9999"]) {
-    assert.equal(await status(request(`/api/media?sid=${sid}&n=${n}`, { cookie })), 404, n);
+    // The code tells the Android app this 404 from any other.
+    assert.deepEqual(await answer(request(`/api/media?sid=${sid}&n=${n}`, { cookie })), {
+      status: 404,
+      body: { error: "This file isn't stored yet", code: "not_stored_yet" },
+    });
   }
   assert.equal(await status(request(`/api/media?sid=SM1&n=0`, { cookie })), 400);
 });

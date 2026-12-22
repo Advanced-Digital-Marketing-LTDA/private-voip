@@ -124,17 +124,20 @@ test("the other hosts the next property draws exclude every Windows push host, t
 
 test("an address on any other host, scheme, port or with credentials is never a push endpoint", async () => {
   const other = fc.domain().filter(notPushHost);
+  // A lone ":" is an empty name and password, which a URL drops: the same address as without it.
+  const credentials = fc.webSegment({ size: "small" }).filter((x) => x !== "" && x !== ":");
   await fc.assert(
     fc.property(
       fc.oneof(
         fc.tuple(other, path).map(([h, p]) => `https://${h}${p}`),
         fc.tuple(fc.constantFrom(...PUSH_HOSTS), path).map(([h, p]) => `http://${h}${p}`),
         fc.tuple(fc.constantFrom(...PUSH_HOSTS), fc.integer({ min: 1, max: 65535 }).filter((n) => n !== 443), path).map(([h, n, p]) => `https://${h}:${n}${p}`),
-        fc.tuple(fc.constantFrom(...PUSH_HOSTS), fc.webSegment({ size: "small" }).filter((x) => x.length > 0), path).map(([h, c, p]) => `https://${c}@${h}${p}`),
+        fc.tuple(fc.constantFrom(...PUSH_HOSTS), credentials, path).map(([h, c, p]) => `https://${c}@${h}${p}`),
         fc.tuple(fc.constantFrom(...PUSH_HOSTS), other).map(([h, o]) => `https://${h}.${o}/`),
       ),
       (value) => assert.equal(isPushEndpoint(value), false),
     ),
+    { examples: [["https://a:@fcm.googleapis.com/x"], ["https://:a@fcm.googleapis.com/x"]] },
   );
 });
 
