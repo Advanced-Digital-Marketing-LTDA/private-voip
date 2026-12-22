@@ -98,7 +98,7 @@ jobs:
           twilio="--env-file twilio.env -v $PWD/ci-secrets:/run/secrets/voip:ro"
 
           set +e
-          docker run --rm --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 $twilio \
+          timeout 30 docker run --rm --network host -e PORT=3000 -e APP_ORIGIN=http://localhost:3000 $twilio \
             -e DATABASE_URL="postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" voip-app > refused.log 2>&1
           code=$?
           set -e
