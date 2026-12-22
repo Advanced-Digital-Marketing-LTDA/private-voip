@@ -40,11 +40,11 @@ class MediaFile(val contentType: String, val data: ByteArray) {
     fun fileName(n: Int): String = "attachment-${n + 1}" + EXTENSIONS[contentType].orEmpty()
 
     private companion object {
-        val SHOWN_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp")
+        val SHOWN_TYPES = setOf(JPEG, PNG, GIF, "image/webp", "image/bmp")
         val EXTENSIONS = mapOf(
-            "image/jpeg" to ".jpg",
-            "image/png" to ".png",
-            "image/gif" to ".gif",
+            JPEG to ".jpg",
+            PNG to ".png",
+            GIF to ".gif",
             "image/webp" to ".webp",
             "image/bmp" to ".bmp",
             "video/mp4" to ".mp4",
@@ -178,7 +178,10 @@ fun normalizeNumber(typed: String): String {
 
 const val MAX_FILES = 10
 const val MAX_FILES_BYTES = 5L * 1024 * 1024
-private val SENDABLE_TYPES = setOf("image/jpeg", "image/png", "image/gif")
+private const val JPEG = "image/jpeg"
+private const val PNG = "image/png"
+private const val GIF = "image/gif"
+private val SENDABLE_TYPES = setOf(JPEG, PNG, GIF)
 
 class FileInfo(val contentType: String?, val size: Long)
 
