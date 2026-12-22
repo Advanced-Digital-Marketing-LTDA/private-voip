@@ -6,7 +6,7 @@ The phone app runs as one Coolify Docker Compose resource on the Contabo server:
 | --- | --- |
 | `app` | Node server (`server/`). Before it starts it runs the startup check below; it serves the web app (passkey sign-in, device keys, texts) and `GET /healthz`. |
 | `postgres` | Postgres 18.7 with the roles from `deploy/postgres/10-roles.sh`. Internal network only, no published port. |
-| `ntfy` | Private push server for the phone. It isn't on the encrypted volume, so it can send the unlock reminder while the volume is locked. It keeps messages in memory only (2 minutes); its disk holds only the user list. |
+| `ntfy` | Private push server for the phone. It isn't on the encrypted volume, so it can send the unlock reminder while the volume is locked. It keeps messages in memory only (24 hours, for a phone that is offline); its disk holds only the user list. |
 | `volume-guard` | Exits with an error if the encrypted volume isn't mounted, so `postgres` never starts on the plain disk. |
 | `checks` | Its image build runs the config check; Coolify's deploy fails if the check fails. |
 
@@ -342,3 +342,26 @@ unset KEYSTORE_PASSWORD
 ```
 
 Then open **Private phone** and press **Sign in with a passkey**. The first time, the phone shows an eight-character code: approve it in the web app if the codes match, or enter the recovery key on the phone. After that it shows your texts and sends new ones. Its key is made in Android Keystore and can't be copied off the phone; opened texts are only ever in memory. Uninstalling the app deletes the key, so the phone needs approving again.
+
+### Notifications on the phone
+
+The app server pushes to your own `ntfy` service, the ntfy app on the phone receives the push, and the app shows **New text** or **Incoming call** and nothing else. The push is the same as for browsers: `{"kind":"text"}` or `{"kind":"call"}`, encrypted for the app, so neither ntfy nor the ntfy app can read it. `ntfy` keeps a text's push in memory for 24 hours for a phone that is offline, and doesn't keep a call's.
+
+Before the deploy, as root on the server with the encrypted volume open, save the password of ntfy's `server` user (the one `NTFY_SERVER_HASH` was made from). The app doesn't start without this file:
+
+```sh
+read -rsp 'ntfy server password: ' PW; echo
+sudo bash -c 'umask 077; cat > /srv/private-voip/secrets/ntfy-server-password' <<<"$PW"; unset PW
+sudo chown 1000:1000 /srv/private-voip/secrets/ntfy-server-password
+sudo chmod 400 /srv/private-voip/secrets/ntfy-server-password
+```
+
+If you no longer have it, make a new one: `openssl rand -hex 32`, hash it with `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, and put the hash in Coolify as `NTFY_SERVER_HASH`, with each `$` written as `$$`. `NTFY_BASE_URL` is already in Coolify, and nothing else changes there.
+
+After the deploy, on the phone:
+
+1. In the ntfy app's settings, set the default server to `https://NTFY_HOST`. The user `phone` must be saved there for that server; the unlock reminder already uses it.
+2. In **Private phone**, open **Notifications** and press **Turn on**. The screen names anything that still keeps notifications away, with a button to the setting that fixes it.
+3. Lock the phone and text the number: it shows **New text**. `select count(*) from app.push_subscriptions` counts one more row. If nothing shows, look for `push_refused` in the app's log: 401 means the password file doesn't match `NTFY_SERVER_HASH`, and 404 means `ntfy` isn't running.
+
+**Sign out** in the app also ends its pushes. If the ntfy app's default server changes, press **Turn on** again after removing this phone's subscription in the ntfy app.

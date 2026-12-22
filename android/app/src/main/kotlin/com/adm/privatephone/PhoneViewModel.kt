@@ -10,6 +10,7 @@ import android.util.Size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
@@ -20,9 +21,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.adm.privatephone.core.ApiException
 import com.adm.privatephone.core.MediaFile
+import com.adm.privatephone.core.Need
 import com.adm.privatephone.core.OutgoingFile
 import com.adm.privatephone.core.Place
 import com.adm.privatephone.core.UnconfirmedException
+import com.adm.privatephone.core.missing
 import com.adm.privatephone.core.normalizeNumber
 import com.adm.privatephone.core.passkeyProblem
 import com.adm.privatephone.core.problemText
@@ -31,8 +34,10 @@ import com.adm.privatephone.core.shownSize
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.unifiedpush.android.connector.UnifiedPush
 
 /** A text being written, in memory only. `to` is typed only for a new conversation. */
 class Draft {
@@ -66,8 +71,9 @@ sealed interface Attachment {
 }
 
 class PhoneViewModel(app: Application) : AndroidViewModel(app) {
-    private val api = getApplication<PhoneApp>().api
-    private val account = getApplication<PhoneApp>().account
+    private val phone = getApplication<PhoneApp>()
+    private val api = phone.api
+    private val account = phone.account
     private val drafts = mutableMapOf<String, Draft>()
 
     /** Null until the server has said where this phone stands. */
@@ -88,6 +94,22 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     var working by mutableStateOf(false)
         private set
 
+    /** Whether the notifications screen is open. */
+    var notificationsOpen by mutableStateOf(false)
+        private set
+
+    /** What this phone still needs before notifications work. */
+    var missing by mutableStateOf(emptyList<Need>())
+        private set
+
+    /** Why notifications are off, if anything went wrong. */
+    var pushProblem by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        viewModelScope.launch { phone.pushStatus.collect { check() } }
+    }
+
     /** The draft waiting for the person to choose pictures. Null if Android stopped the app meanwhile. */
     var picking: Draft? = null
 
@@ -103,13 +125,48 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         problem = null
     }
 
+    fun showNotifications(open: Boolean) {
+        notificationsOpen = open
+        problem = null
+    }
+
+    /** Looks again at what notifications need: Android's settings can change while the app is away. */
+    fun check() {
+        val facts = phone.pushFacts()
+        missing = missing(facts)
+        pushProblem = facts.status.problem
+    }
+
+    /** Asks the ntfy app for a new address, with new keys; its answer goes to PushReceiver. */
+    fun turnOnNotifications(activity: Activity) = act {
+        problem = null
+        phone.inTurn {
+            asked()
+            UnifiedPush.unregister(phone)
+        }
+        UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { chosen ->
+            act { phone.inTurn { if (chosen) UnifiedPush.register(phone) else noDistributor() } }
+        }
+    }
+
+    /** Shows what just came in, once any step that's running is done. */
+    fun arrived() {
+        viewModelScope.launch {
+            snapshotFlow { working }.first { !it }
+            returned()
+        }
+    }
+
     fun refresh() = step {
         problem = null
         load()
     }
 
     /** Refreshes when the app comes back on screen, without hiding what went wrong while it was away. */
-    fun returned() = step { load() }
+    fun returned() {
+        check()
+        step { load() }
+    }
 
     /** Asks the server where this phone stands and for any new texts. What was on screen stays if that fails. */
     private suspend fun load() {
@@ -117,11 +174,17 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         val now = place
         try {
             place = io { if (now is Place.History) now.reload() else account.place(from = now) }
+            // The server forgets addresses that stop working, so it's told again whenever it may not know this one.
+            if (place is Place.History && (now !is Place.History || !phone.pushStatus.value.on)) io { renewAddress() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             loadProblem = explain(e)
         }
+    }
+
+    private fun renewAddress() {
+        if (UnifiedPush.getAckDistributor(phone) != null) UnifiedPush.register(phone)
     }
 
     /** Signs in with a passkey; `activity` is where the passkey app shows its own screen. */
@@ -149,7 +212,15 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut() = step {
         problem = null
-        io { api.logout() }
+        val from = place
+        phone.inTurn {
+            try {
+                signOut(from)
+            } finally {
+                // The server may have ended the session already; the phone is signed out all the same.
+                if (!api.hasSession) UnifiedPush.unregister(phone)
+            }
+        }
         signedOut(ended = false)
         drafts.clear()
     }
@@ -192,7 +263,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun read(uri: Uri, attached: List<OutgoingFile>): OutgoingFile {
-        val resolver = getApplication<Application>().contentResolver
+        val resolver = phone.contentResolver
         val stream = resolver.openInputStream(uri) ?: throw StorageException("A picture couldn't be opened.")
         return stream.use { readPicture(it, resolver.getType(uri), attached) }
     }
@@ -206,7 +277,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         problem = null
         if (file == null) throw StorageException("The attachment wasn't saved. Save it again.")
         io {
-            val stream = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+            val stream = phone.contentResolver.openOutputStream(uri, "wt")
                 ?: throw StorageException("The attachment couldn't be saved there.")
             stream.use { it.write(file.data) }
         }
@@ -238,6 +309,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     private fun signedOut(ended: Boolean) {
         place = Place.SignedOut(ended)
         open = null
+        notificationsOpen = false
         picking = null
         saving = null
     }

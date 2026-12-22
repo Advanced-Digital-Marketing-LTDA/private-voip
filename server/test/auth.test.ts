@@ -11,7 +11,7 @@ import { FLOW_TTL_MS, hashToken, MAX_FLOWS_PER_LINK, newToken } from "../src/aut
 import { AUTH_SCRIPT } from "../src/pages.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
-import { APP_CERT, ANDROID_ORIGIN, RP, serveApp } from "./helpers/server.js";
+import { APP_CERT, NTFY, ANDROID_ORIGIN, RP, serveApp } from "./helpers/server.js";
 import { NO_TWILIO } from "./helpers/twilio.js";
 
 const ORIGIN = "https://phone.example.com";
@@ -356,7 +356,7 @@ test("starts racing on one enrollment link still stop at the cap", async () => {
 test("the enroll command prints a one-time link that adds a passkey", async () => {
   const script = fileURLToPath(new URL("../dist/src/bin/enroll.js", import.meta.url));
   const { stdout } = await promisify(execFile)(process.execPath, [script], {
-    env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN, ANDROID_CERT_SHA256: APP_CERT },
+    env: { ...process.env, PORT: "3000", DATABASE_URL: appUrl, APP_ORIGIN: ORIGIN, ANDROID_CERT_SHA256: APP_CERT, NTFY_BASE_URL: NTFY.origin },
   });
   const link = stdout.split("\n")[0] ?? "";
   assert.match(link, /^https:\/\/phone\.example\.com\/enroll#[A-Za-z0-9_-]{43}$/);

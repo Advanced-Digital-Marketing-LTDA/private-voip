@@ -1,11 +1,11 @@
-// The real server for the app's own tests: server/dist on a real Postgres, with only Twilio
-// and the push services stood in for. A second port arranges what a test needs, using the
+// The real server for the app's own tests: server/dist on a real Postgres and a real ntfy, with
+// only Twilio stood in for. A second port arranges what a test needs, using the
 // server's own code and the web app's own encryption script, so each side opens what the
 // other sealed.
 //
 // Build the server first (npm run build in server/), set TEST_ADMIN_URL, TEST_APP_URL,
-// TEST_OWNER_URL and ANDROID_CERT_SHA256, then: node harness.mjs <app port> <control port>
-import { randomBytes, webcrypto } from "node:crypto";
+// TEST_OWNER_URL, ANDROID_CERT_SHA256, NTFY_BASE_URL, NTFY_SERVER_PASSWORD and NTFY_PHONE_PASSWORD, then: node harness.mjs <app port> <control port>
+import { generateKeyPairSync, randomBytes, webcrypto } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -15,16 +15,16 @@ import { loadConfig } from "../../server/dist/src/config.js";
 import { KEYS_SCRIPT } from "../../server/dist/src/keysClient.js";
 import { mediaHost } from "../../server/dist/src/mediaHost.js";
 import { migrate } from "../../server/dist/src/migrate.js";
+import { pusher, vapidKeyFromPem } from "../../server/dist/src/push.js";
 import { seal } from "../../server/dist/src/sealed.js";
 import { mediaAad, mediaPlaintext, messageAad, storeInbound } from "../../server/dist/src/texts.js";
 import { TWILIO, VOICE } from "../../server/dist/test/helpers/twilio.js";
-import { recordPushes } from "../../server/dist/test/helpers/push.js";
 
 const pg = createRequire(new URL("../../server/package.json", import.meta.url))("pg");
 const [appPort, controlPort] = process.argv.slice(2).map(Number);
 const origin = `http://localhost:${appPort}`;
 // The server's own check of its settings, so a missing or malformed certificate stops the tests here.
-const config = loadConfig({ PORT: String(appPort), DATABASE_URL: process.env.TEST_APP_URL, APP_ORIGIN: origin, ANDROID_CERT_SHA256: process.env.ANDROID_CERT_SHA256 });
+const config = loadConfig({ PORT: String(appPort), DATABASE_URL: process.env.TEST_APP_URL, APP_ORIGIN: origin, ANDROID_CERT_SHA256: process.env.ANDROID_CERT_SHA256, NTFY_BASE_URL: process.env.NTFY_BASE_URL });
 const pool = new pg.Pool({ connectionString: process.env.TEST_APP_URL, max: 4 });
 const admin = new pg.Pool({ connectionString: process.env.TEST_ADMIN_URL, max: 1 });
 
@@ -42,8 +42,14 @@ const twilio = async (url, init) => {
   return new Response(JSON.stringify({ sid: `SM${randomBytes(16).toString("hex")}`, status: "queued" }), { status: 201 });
 };
 
+const vapid = vapidKeyFromPem(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" }).toString());
+const push = pusher(pool, vapid, origin, { origin: config.ntfyOrigin, password: process.env.NTFY_SERVER_PASSWORD }, fetch);
+
 await migrate(process.env.TEST_OWNER_URL);
-const app = createApp(pool, config, TWILIO, twilio, mediaHost(), recordPushes(), { config: VOICE, sdk: "" });
+// Push addresses are https only. In this throwaway database, the tests' own ntfy is allowed too.
+await admin.query(`alter table app.push_subscriptions drop constraint push_subscriptions_endpoint_check,
+  add constraint push_subscriptions_endpoint_check check (endpoint ~ '^(https://|http://localhost:)')`);
+const app = createApp(pool, config, TWILIO, twilio, mediaHost(), push, { config: VOICE, sdk: "" });
 const server = createServer((req, res) => app.handle(req, res)).listen(appPort, "127.0.0.1");
 
 /** A signed-in browser, as the web app's scripts see it. */
@@ -138,6 +144,33 @@ const commands = {
   },
   async accept() {
     refuse = null;
+  },
+  /** Pushes "text" or "call" to every subscribed device, as the webhooks do. */
+  async push({ kind }) {
+    await push.notify(kind);
+  },
+  /** Pushes something that isn't encrypted to every subscribed device, as a server gone wrong could. */
+  async pushUnreadable() {
+    for (const { endpoint } of await commands.subscriptions()) {
+      const authorization = `Basic ${Buffer.from(`server:${process.env.NTFY_SERVER_PASSWORD}`).toString("base64")}`;
+      const res = await fetch(endpoint, { method: "POST", headers: { authorization }, body: "not encrypted" });
+      if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
+    }
+  },
+  /** The messages ntfy still has for an address, read as the phone's user. */
+  async kept({ endpoint }) {
+    const authorization = `Basic ${Buffer.from(`phone:${process.env.NTFY_PHONE_PASSWORD}`).toString("base64")}`;
+    const res = await fetch(`${endpoint.split("?")[0]}/json?poll=1&since=all`, { headers: { authorization } });
+    if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
+    return (await res.text()).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line).id);
+  },
+  /** Forgets every push address, as the server does when a push service says one is gone. */
+  async forgetAddresses() {
+    await pool.query("delete from app.push_subscriptions");
+  },
+  /** Ends every session on the server. */
+  async endSessions() {
+    await admin.query("delete from app.sessions");
   },
   sent: async () => sent,
   subscriptions: async () =>

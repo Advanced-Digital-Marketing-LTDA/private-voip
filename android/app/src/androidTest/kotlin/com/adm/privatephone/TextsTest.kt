@@ -8,25 +8,21 @@ import android.provider.MediaStore
 import androidx.test.uiautomator.By
 import com.adm.privatephone.core.Purpose
 import com.adm.privatephone.core.SealedBox
-import com.adm.privatephone.core.toBase64Url
 import com.adm.privatephone.testing.control
 import java.io.ByteArrayOutputStream
 import java.util.regex.Pattern
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private const val ALICE = "+15551230001"
 private const val BOB = "+15551230002"
 
 /** Getting the phone approved, then reading and sending texts, with the key in the emulator's Android Keystore. */
@@ -36,33 +32,6 @@ class TextsTest : EmulatorTest() {
 
     /** Words on the screen, as opposed to words being typed. */
     private fun shown(text: String) = By.clazz("android.widget.TextView").text(text)
-
-    private fun signedIn() {
-        session.token = text("session", "token")
-        launch()
-    }
-
-    private fun approved() {
-        control(CONTROL, "setUp")
-        signedIn()
-        find(ready("Check again"))
-        control(CONTROL, "approve")
-        press("Check again")
-        find(By.text("New text"))
-    }
-
-    private fun receive(n: Int, from: String, body: String, files: Map<ByteArray, String> = emptyMap(), missing: Int = 0) {
-        control(CONTROL, "receive", buildJsonObject {
-            put("sid", "SM" + n.toString(16).padStart(32, '0'))
-            put("from", from)
-            put("body", body)
-            put("arrivedAt", "2026-12-01T10:%02d:00.000Z".format(n))
-            put("missing", missing)
-            putJsonArray("files") {
-                files.forEach { (data, type) -> addJsonObject { put("contentType", type); put("data", data.toBase64Url()) } }
-            }
-        })
-    }
 
     private fun sent(): List<JsonObject> = control(CONTROL, "sent").jsonArray.map { it.jsonObject }
 

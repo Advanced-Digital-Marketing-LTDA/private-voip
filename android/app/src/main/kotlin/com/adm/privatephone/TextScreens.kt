@@ -52,7 +52,9 @@ fun ConversationList(model: PhoneViewModel, history: Place.History) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { model.show(NEW) }) { Text(stringResource(R.string.new_text)) }
                 TextButton(onClick = model::refresh, enabled = !model.working) { Text(stringResource(R.string.refresh)) }
+                TextButton(onClick = { model.showNotifications(true) }) { Text(stringResource(R.string.notifications)) }
             }
+            if (model.missing.isNotEmpty()) Text(stringResource(R.string.notifications_missing))
             Status(model)
             if (history.conversations.isEmpty()) Text(stringResource(R.string.no_texts))
         }

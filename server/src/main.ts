@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import pg from "pg";
 import { createApp } from "./app.js";
-import { loadConfig, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "./config.js";
+import { loadConfig, loadNtfyPassword, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "./config.js";
 import { findUnsafeDatabaseUser } from "./dbSafety.js";
 import { mediaHost } from "./mediaHost.js";
 import { pusher, vapidKeyFromPem } from "./push.js";
@@ -12,6 +12,7 @@ import { loadVoiceSdk } from "./voice.js";
 const config = loadConfig(process.env);
 const twilio = loadTwilioConfig(process.env, (path) => readFileSync(path, "utf8"));
 const vapid = vapidKeyFromPem(loadVapidPem(process.env, (path) => readFileSync(path, "utf8")));
+const ntfy = { origin: config.ntfyOrigin, password: loadNtfyPassword(process.env, (path) => readFileSync(path, "utf8")) };
 const voice = { config: loadVoiceConfig(process.env, (path) => readFileSync(path, "utf8")), sdk: loadVoiceSdk() };
 
 const problems = await findUnsafeDatabaseUser(config.databaseUrl);
@@ -32,8 +33,8 @@ pool.on("error", (err) => {
 
 // Files being sent as MMS, held in memory until Twilio has fetched them.
 const host = mediaHost();
-// Web Push to subscribed browsers, with no content: only "a text" or "a call" came in.
-const push = pusher(pool, vapid, config.appOrigin, fetch);
+// Web Push to subscribed devices, with no content: only "a text" or "a call" came in.
+const push = pusher(pool, vapid, config.appOrigin, ntfy, fetch);
 const app = createApp(pool, config, twilio, fetch, host, push, voice);
 const server = createServer((req, res) => app.handle(req, res));
 

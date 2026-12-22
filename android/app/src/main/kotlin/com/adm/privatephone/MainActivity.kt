@@ -1,5 +1,6 @@
 package com.adm.privatephone
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,23 +27,31 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.adm.privatephone.core.MAX_FILES
 import com.adm.privatephone.core.Place
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: PhoneViewModel by viewModels()
+    private val phone get() = application as PhoneApp
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Android otherwise keeps a picture of the open texts for the list of recent apps.
         setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { phone.arrivals.collect { model.arrived() } }
+        }
         setContent {
             val context = LocalContext.current
             val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.safeDrawingPadding()) { Phone(model, onSignIn = { model.signIn(this@MainActivity) }) }
+                    Box(Modifier.safeDrawingPadding()) { Phone(model, this@MainActivity) }
                 }
             }
         }
@@ -51,12 +60,19 @@ class MainActivity : ComponentActivity() {
     /** Texts may have come in, or the web app may have approved this phone, while it was away. */
     override fun onStart() {
         super.onStart()
+        phone.notices.clear()
         model.returned()
+    }
+
+    /** A notification was tapped while the app was already on screen. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        model.arrived()
     }
 }
 
 @Composable
-private fun Phone(model: PhoneViewModel, onSignIn: () -> Unit) {
+private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
     // Registered on every screen: if Android stops the app while a choice is open, the answer
     // comes back here at once, and not to whichever conversation is opened next.
     val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(MAX_FILES)) { model.attach(it) }
@@ -64,7 +80,8 @@ private fun Phone(model: PhoneViewModel, onSignIn: () -> Unit) {
     val place = model.place
     val open = model.open
     when {
-        place !is Place.History -> AccountScreen(model, place, onSignIn)
+        place !is Place.History -> AccountScreen(model, place, onSignIn = { model.signIn(activity) })
+        model.notificationsOpen -> NotificationsScreen(model, onTurnOn = { model.turnOnNotifications(activity) })
         open == null -> ConversationList(model, place)
         else -> ConversationScreen(
             model,

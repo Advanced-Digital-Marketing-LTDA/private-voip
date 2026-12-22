@@ -93,6 +93,9 @@ services:
       TWILIO_WEBHOOK_KEY_SECRET_FILE: /run/secrets/voip/twilio-webhook-key-secret
       # Web Push: the app's VAPID private key (PEM), a file on the encrypted volume.
       VAPID_PRIVATE_KEY_FILE: /run/secrets/voip/vapid-private-key
+      # The phone's pushes go to the ntfy service below, as its user `server`.
+      NTFY_BASE_URL: ${NTFY_BASE_URL}
+      NTFY_SERVER_PASSWORD_FILE: /run/secrets/voip/ntfy-server-password
       # Browser calls: a Standard API key signs the calling passes; outgoing calls go through the TwiML App.
       TWILIO_VOICE_KEY_SID: ${TWILIO_VOICE_KEY_SID}
       TWILIO_VOICE_KEY_SECRET_FILE: /run/secrets/voip/twilio-voice-key-secret
@@ -110,13 +113,13 @@ services:
     restart: unless-stopped
     command: serve
     # Not on the encrypted volume, so it still runs while the volume is locked and can
-    # deliver the unlock reminder. Messages stay in memory only (2 minutes); its disk holds
-    # only the user list built from the hashes below.
+    # deliver the unlock reminder. Messages stay in memory only (24 hours, for a phone that
+    # is offline); its disk holds only the user list built from the hashes below.
     environment:
       NTFY_BASE_URL: ${NTFY_BASE_URL}
       NTFY_LISTEN_HTTP: ":80"
       NTFY_BEHIND_PROXY: "true"
-      NTFY_CACHE_DURATION: "2m"
+      NTFY_CACHE_DURATION: "24h"
       NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all
       # bcrypt hashes from `ntfy user hash`; '$' must be written as '$$'.

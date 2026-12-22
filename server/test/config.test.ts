@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { ConfigError, loadConfig, loadMigrationUrl, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "../src/config.js";
+import { ConfigError, loadConfig, loadMigrationUrl, loadNtfyPassword, loadTwilioConfig, loadVapidPem, loadVoiceConfig } from "../src/config.js";
 import { vapidKeyFromPem } from "../src/push.js";
 
 const ok = {
@@ -9,6 +9,7 @@ const ok = {
   DATABASE_URL: "postgres://voip_app:secret@postgres:5432/voip",
   APP_ORIGIN: "https://phone.example.com",
   ANDROID_CERT_SHA256: Array(32).fill("A1").join(":"),
+  NTFY_BASE_URL: "https://ntfy.example.com",
 };
 
 test("accepts a postgres URL with a user and a password, and takes the passkey site from APP_ORIGIN", () => {
@@ -18,6 +19,7 @@ test("accepts a postgres URL with a user and a password, and takes the passkey s
     appOrigin: "https://phone.example.com",
     rpID: "phone.example.com",
     androidCert: ok.ANDROID_CERT_SHA256,
+    ntfyOrigin: "https://ntfy.example.com",
   });
 });
 
@@ -34,22 +36,40 @@ test("refuses a missing or out-of-range port", () => {
   assert.throws(() => loadConfig({ ...ok, PORT: "70000" }), ConfigError);
 });
 
-test("accepts a trailing slash on APP_ORIGIN and http only on localhost", () => {
-  assert.equal(loadConfig({ ...ok, APP_ORIGIN: "https://phone.example.com/" }).appOrigin, "https://phone.example.com");
+const ORIGINS = [["APP_ORIGIN", "appOrigin"], ["NTFY_BASE_URL", "ntfyOrigin"]] as const;
+
+test("accepts a trailing slash on APP_ORIGIN and NTFY_BASE_URL, and http only on localhost", () => {
+  for (const [name, field] of ORIGINS) {
+    assert.equal(loadConfig({ ...ok, [name]: "https://site.example.com/" })[field], "https://site.example.com");
+    assert.equal(loadConfig({ ...ok, [name]: "http://localhost:3000" })[field], "http://localhost:3000");
+  }
   assert.equal(loadConfig({ ...ok, APP_ORIGIN: "http://localhost:3000" }).rpID, "localhost");
 });
 
-test("refuses an APP_ORIGIN that is missing, plain http, or more than an origin", () => {
-  for (const APP_ORIGIN of [
-    undefined,
-    "phone.example.com",
-    "http://phone.example.com",
-    "https://phone.example.com/app",
-    "https://phone.example.com?x=1",
-    "https://user@phone.example.com",
-  ]) {
-    assert.throws(() => loadConfig({ ...ok, APP_ORIGIN }), ConfigError, String(APP_ORIGIN));
+test("refuses an APP_ORIGIN or NTFY_BASE_URL that is missing, plain http, or more than an origin, and names it", () => {
+  for (const [name] of ORIGINS) {
+    for (const value of [
+      undefined,
+      "phone.example.com",
+      "http://phone.example.com",
+      "https://phone.example.com/app",
+      "https://phone.example.com?x=1",
+      "https://user@phone.example.com",
+    ]) {
+      assert.throws(() => loadConfig({ ...ok, [name]: value }), (err) => err instanceof ConfigError && err.message.startsWith(name), `${name} ${value}`);
+    }
   }
+});
+
+test("reads the server's ntfy password from its file, and refuses a missing, empty or broken one", () => {
+  const env = { NTFY_SERVER_PASSWORD_FILE: "/run/secrets/voip/ntfy-server-password" };
+  const holding = (text: string) => (path: string) => {
+    assert.equal(path, env.NTFY_SERVER_PASSWORD_FILE);
+    return text;
+  };
+  assert.equal(loadNtfyPassword(env, holding("a1b2c3\n")), "a1b2c3");
+  assert.throws(() => loadNtfyPassword({}, holding("a1b2c3\n")), ConfigError);
+  for (const text of ["", "\n", "a1 b2\n", "a1\nb2\n"]) assert.throws(() => loadNtfyPassword(env, holding(text)), ConfigError, JSON.stringify(text));
 });
 
 test("refuses a signing certificate fingerprint that isn't one as keytool prints it", () => {

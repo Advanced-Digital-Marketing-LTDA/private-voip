@@ -16,7 +16,7 @@ import {
   type VapidKey,
 } from "../src/push.js";
 import { env } from "./helpers/env.js";
-import { ORIGIN, serveApp } from "./helpers/server.js";
+import { NTFY, ORIGIN, serveApp } from "./helpers/server.js";
 import { rejectsWith, signedInApi } from "./helpers/session.js";
 import { NO_TWILIO } from "./helpers/twilio.js";
 
@@ -109,7 +109,7 @@ test("any https address on a known push host is a push endpoint, up to the lengt
   await fc.assert(
     fc.property(fc.constantFrom(...PUSH_HOSTS), path, (host, p) => {
       const value = `https://${host}${p}`;
-      assert.equal(isPushEndpoint(value), value.length <= 2048);
+      assert.equal(isPushEndpoint(value, NTFY.origin), value.length <= 2048);
     }),
   );
 });
@@ -135,7 +135,7 @@ test("an address on any other host, scheme, port or with credentials is never a 
         fc.tuple(fc.constantFrom(...PUSH_HOSTS), credentials, path).map(([h, c, p]) => `https://${c}@${h}${p}`),
         fc.tuple(fc.constantFrom(...PUSH_HOSTS), other).map(([h, o]) => `https://${h}.${o}/`),
       ),
-      (value) => assert.equal(isPushEndpoint(value), false),
+      (value) => assert.equal(isPushEndpoint(value, NTFY.origin), false),
     ),
     { examples: [["https://a:@fcm.googleapis.com/x"], ["https://:a@fcm.googleapis.com/x"]] },
   );
@@ -160,10 +160,10 @@ test("a subscription is accepted only with a 65-byte P-256 key and a 16-byte bas
     fc.property(key, secret, (k, a) => {
       const input = { endpoint: FCM, keys: { p256dh: k.text, auth: a.text } };
       if (k.valid && a.valid) {
-        const sub = parseSubscription(input);
+        const sub = parseSubscription(input, NTFY.origin);
         assert.deepEqual([sub.endpoint, sub.p256dh, sub.auth], [FCM, Buffer.from(k.text, "base64url"), Buffer.from(a.text, "base64url")]);
       } else {
-        assert.throws(() => parseSubscription(input), SubscriptionError);
+        assert.throws(() => parseSubscription(input, NTFY.origin), SubscriptionError);
       }
     }),
   );
@@ -200,7 +200,7 @@ test("pushes go only to https addresses of the known push services", () => {
     "https://web.push.apple.com/QGsj",
     "https://wns2-par02p.notify.windows.com/w/?token=AQ",
   ]) {
-    assert.ok(isPushEndpoint(ok), ok);
+    assert.ok(isPushEndpoint(ok, NTFY.origin), ok);
   }
   for (const bad of [
     "http://fcm.googleapis.com/fcm/send/x",
@@ -213,8 +213,36 @@ test("pushes go only to https addresses of the known push services", () => {
     "not a url",
     `${FCM}/${"a".repeat(2048)}`,
   ]) {
-    assert.ok(!isPushEndpoint(bad), bad);
+    assert.ok(!isPushEndpoint(bad, NTFY.origin), bad);
   }
+});
+
+const topic = fc.string({ minLength: 12, maxLength: 12, unit: fc.constantFrom(..."abcXYZ0189") }).map((id) => `up${id}`);
+/** A UnifiedPush address as the ntfy app makes it. */
+const PHONE = `${NTFY.origin}/upAbCdEf012345?up=1`;
+
+test("on this server's ntfy, only a UnifiedPush address is a push endpoint", async () => {
+  await fc.assert(
+    fc.property(topic, fc.string({ minLength: 1, maxLength: 5 }), fc.domain().filter((d) => d !== "ntfy.example.com" && notPushHost(d)), (t, extra, host) => {
+      const good = `${NTFY.origin}/${t}?up=1`;
+      assert.equal(isPushEndpoint(good, NTFY.origin), true);
+      for (const bad of [
+        good + extra,
+        `${NTFY.origin}/${t}`,
+        `${NTFY.origin}/${t}${"a"}?up=1`,
+        `${NTFY.origin}/${t.slice(0, -1)}?up=1`,
+        `${NTFY.origin}/x/${t}?up=1`,
+        `${NTFY.origin}/unlock?up=1`,
+        `${NTFY.origin}/xx${t.slice(2)}?up=1`,
+        `${NTFY.origin}:8443/${t}?up=1`,
+        `https://a:b@ntfy.example.com/${t}?up=1`,
+        `http://ntfy.example.com/${t}?up=1`,
+        `https://${host}/${t}?up=1`,
+      ]) {
+        assert.equal(isPushEndpoint(bad, NTFY.origin), false, bad);
+      }
+    }),
+  );
 });
 
 /** A signed-in session whose device is approved, or pending. */
@@ -255,6 +283,14 @@ test("an approved device subscribes, replaces its subscription, and unsubscribes
   // Removing a device removes its subscription.
   await admin.query("delete from app.devices where id = $1", [b.id]);
   assert.deepEqual(await stored(), []);
+});
+
+test("the phone subscribes with its address on this server's ntfy; one on another ntfy is refused by name", async () => {
+  const { api, id } = await deviceSession();
+  await api.post("/api/push/subscribe", subscriptionJson(PHONE));
+  assert.deepEqual(await stored(), [{ endpoint: PHONE, device_id: id }]);
+  await assert.rejects(api.post("/api/push/subscribe", subscriptionJson(PHONE.replace("ntfy.example.com", "ntfy.sh"))), /https:\/\/ntfy\.example\.com/);
+  assert.deepEqual(await stored(), [{ endpoint: PHONE, device_id: id }]);
 });
 
 test("subscribes racing from one device leave exactly one subscription and never fail", async () => {
@@ -340,7 +376,7 @@ test("a push reaches every browser and holds only its kind, never a sender, numb
     ["https://updates.push.services.mozilla.com/wpush/v2/two", await subscribeDirect("https://updates.push.services.mozilla.com/wpush/v2/two")],
   ]);
   const service = fakePushService(() => 201);
-  const push = pusher(pool, key, ORIGIN, service.fetchFn);
+  const push = pusher(pool, key, ORIGIN, NTFY, service.fetchFn);
   await push.notify("text");
   await push.notify("call");
   assert.equal(service.sent.length, 4);
@@ -370,7 +406,44 @@ test("a subscription the push service says is gone is deleted; other failures ke
   const service = fakePushService((url) =>
     url.endsWith("404") ? 404 : url.endsWith("410") ? 410 : url.endsWith("busy") ? 503 : new Error("connection reset"),
   );
-  await pusher(pool, newVapidKey(), ORIGIN, service.fetchFn).notify("text");
+  await pusher(pool, newVapidKey(), ORIGIN, NTFY, service.fetchFn).notify("text");
   assert.deepEqual((await stored()).map((r) => r.endpoint), [`${FCM}/busy`, `${FCM}/down`]);
   assert.equal(errors.mock.calls.length, 2);
+});
+
+test("the phone's push goes to ntfy signed in as its server user, and ntfy keeps a text but not a call", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const phone = await subscribeDirect(PHONE);
+  await subscribeDirect(`${FCM}/one`);
+  const service = fakePushService(() => 200);
+  const push = pusher(pool, newVapidKey(), ORIGIN, NTFY, service.fetchFn);
+  await push.notify("text");
+  await push.notify("call");
+  const toPhone = service.sent.filter((s) => s.url === PHONE);
+  assert.deepEqual(
+    toPhone.map((s) => [JSON.parse(decrypt(s.body, phone.ecdh, phone.auth).toString()), s.headers.cache]),
+    [[{ kind: "text" }, undefined], [{ kind: "call" }, "no"]],
+  );
+  for (const s of toPhone) assert.equal(s.headers.authorization, `Basic ${Buffer.from(`server:${NTFY.password}`).toString("base64")}`);
+  // Only ntfy ever sees its password.
+  const others = service.sent.filter((s) => s.url !== PHONE);
+  assert.equal(others.length, 2);
+  for (const s of others) {
+    assert.match(s.headers.authorization ?? "", /^vapid t=/);
+    assert.equal(s.headers.cache, undefined);
+  }
+});
+
+test("the phone stays subscribed when ntfy's address answers 404, as the proxy does while ntfy restarts, and goes on 410", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await subscribeDirect(PHONE);
+  let status = 404;
+  const push = pusher(pool, newVapidKey(), ORIGIN, NTFY, fakePushService(() => status).fetchFn);
+  await push.notify("text");
+  assert.equal((await stored()).length, 1);
+  assert.deepEqual(errors.mock.calls.map(([line]) => JSON.parse(line)), [{ event: "push_refused", kind: "text", status: 404 }]);
+  status = 410;
+  await push.notify("text");
+  assert.deepEqual(await stored(), []);
 });

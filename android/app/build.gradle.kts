@@ -36,8 +36,8 @@ android {
         // Android 14: the first whose own Credential Manager brings passkeys without Google Play services.
         minSdk = 34
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
         // The app's half of the link between it and the site; the site's half is /.well-known/assetlinks.json.
@@ -88,6 +88,8 @@ dependencies {
     // Without credentials-play-services-auth: Android's own Credential Manager, no Google Play services.
     implementation(libs.credentials)
     implementation(libs.coroutines.android)
+    // Pushes through the ntfy app, on any phone without Google Play services.
+    implementation(libs.unifiedpush)
     androidTestImplementation(testFixtures(project(":core")))
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.uiautomator)

@@ -15,11 +15,12 @@ export ANDROID_USER_HOME="$HOME/.android"
 (set +o pipefail; yes | sdkmanager --licenses > /dev/null)
 sdkmanager --install emulator platform-tools "$image" > /dev/null
 
-./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :testpasskeys:assembleDebug
+./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :testpasskeys:assembleDebug :testpush:assembleDebug
 # keytool prints its errors on standard output, so show them when it fails.
 key=$(keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android) || { echo "$key" >&2; exit 1; }
 ANDROID_CERT_SHA256=$(sed -n 's/^\s*SHA256: //p' <<< "$key")
-export ANDROID_CERT_SHA256
+NTFY_PHONE_PASSWORD=$(openssl rand -hex 16)
+export ANDROID_CERT_SHA256 NTFY_PHONE_PASSWORD
 test-server/start.sh
 
 echo no | avdmanager create avd --force --name test --package "$image" --device pixel_7
@@ -52,6 +53,7 @@ if grep -E 'com\.google\.android\.gms|com\.android\.vending' <<< "$packages"; th
 fi
 adb reverse tcp:3100 tcp:3100
 adb reverse tcp:3101 tcp:3101
+adb reverse tcp:3102 tcp:3102
 adb shell wm dismiss-keyguard
 
 adb install testpasskeys/build/outputs/apk/debug/testpasskeys-debug.apk
@@ -59,13 +61,40 @@ service=com.adm.testpasskeys/com.adm.testpasskeys.PasskeyService
 adb shell settings put secure credential_service "$service"
 adb shell settings put secure credential_service_primary "$service"
 
-if ! ./gradlew --no-daemon :app:connectedDebugAndroidTest; then
+adb install testpush/build/outputs/apk/debug/testpush-debug.apk
+adb shell am start-foreground-service -n com.adm.testpush/.DistributorService --es password "$NTFY_PHONE_PASSWORD"
+
+failed() {
+  echo "$1" >&2
   mkdir -p build/failure
   adb logcat -d > build/failure/logcat.txt
   adb exec-out screencap -p > build/failure/screen.png
   adb exec-out uiautomator dump /dev/tty > build/failure/screen.xml
   exit 1
-fi
+}
+
+# First the app as it is right after installing, without permission to notify.
+app=com.adm.privatephone
+adb install app/build/outputs/apk/debug/app-debug.apk
+adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+fresh=$(adb shell am instrument -w -e package $app.fresh $app.test/androidx.test.runner.AndroidJUnitRunner)
+echo "$fresh"
+# `am instrument` succeeds even when a test fails.
+grep -q '^OK (1 test)' <<< "$fresh" || failed "the test of a fresh install failed"
+
+# Then a push to that phone while the app isn't running: Android has to start it.
+adb shell am start -W -n $app/.MainActivity
+adb shell input keyevent KEYCODE_HOME
+timeout 30 bash -c "while adb shell pidof $app; do adb shell am kill $app; sleep 1; done" || failed "the app didn't stop"
+curl -fsS -d '{"kind":"text"}' http://localhost:3101/push
+notified() { adb shell dumpsys notification --noredact | grep -q 'android.title=String (New text)'; }
+export app; export -f notified
+timeout 60 bash -c 'until notified; do sleep 1; done' || failed "a push didn't wake the stopped app"
+adb uninstall $app.test
+adb uninstall $app
+
+./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notPackage=$app.fresh ||
+  failed "the end-to-end tests failed"
 
 # A run that finds no tests also passes, so count them.
 ran=$(find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -exec cat {} + | grep -c '<testcase ') ||

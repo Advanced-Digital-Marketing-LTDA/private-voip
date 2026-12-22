@@ -41,11 +41,11 @@ jobs:
           # A read-only cache never fills on pull requests, and downloading everything
           # each run hits Maven Central's rate limit (429).
           cache-read-only: false
-      - name: Start the real server and Postgres
+      - name: Start the real server, Postgres and ntfy
         env:
           # Made up: these tests install no app.
           ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
-        run: android/test-server/start.sh
+        run: NTFY_PHONE_PASSWORD=$(openssl rand -hex 16) android/test-server/start.sh
       - name: Tests, mutation tests (at least 80%) and lint
         working-directory: android
         env:

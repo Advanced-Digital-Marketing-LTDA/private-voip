@@ -229,24 +229,6 @@ class ServerTest {
             assertFails<IllegalStateException>("Text $sid doesn't match what the server listed.") { texts.load() }
         }
     }
-
-    // ---- Pushes ----
-
-    @Test
-    fun `an approved phone gives the server its push address and keys, and takes them back`() {
-        val phone = Phone()
-        phone.approved()
-        val sub = json(
-            "endpoint" to "https://updates.push.services.mozilla.com/wpush/v2/abc",
-            "p256dh" to SoftKey().publicRaw.toBase64Url(),
-            "auth" to ByteArray(16) { it.toByte() }.toBase64Url(),
-        )
-        val (endpoint, p256dh, auth) = sub.values.map { it.jsonPrimitive.content }
-        phone.api.subscribe(endpoint, p256dh, auth)
-        assertEquals(listOf(sub), Harness.call("subscriptions").jsonArray)
-        phone.api.unsubscribe()
-        assertEquals(0, Harness.call("subscriptions").jsonArray.size)
-    }
 }
 
 /** Answers that don't come from the server: a proxy in front of it, or a connection that drops. */

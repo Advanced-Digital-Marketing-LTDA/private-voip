@@ -7,6 +7,8 @@ export interface Config {
   readonly rpID: string;
   /** SHA-256 fingerprint of the certificate the Android app is signed with, as keytool prints it. */
   readonly androidCert: string;
+  /** This server's ntfy, such as https://ntfy.example.com: the Android app's pushes go through it. */
+  readonly ntfyOrigin: string;
 }
 
 export class ConfigError extends Error {}
@@ -36,9 +38,9 @@ function postgresUrl(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
-function appOrigin(env: NodeJS.ProcessEnv): URL {
-  const value = required(env, "APP_ORIGIN");
-  const message = "APP_ORIGIN must be an https:// origin with no path, such as https://phone.example.com";
+function siteOrigin(env: NodeJS.ProcessEnv, name: string, example: string): URL {
+  const value = required(env, name);
+  const message = `${name} must be an https:// origin with no path, such as ${example}`;
   let url: URL;
   try {
     url = new URL(value);
@@ -58,7 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) {
     throw new ConfigError("PORT must be a port number between 1 and 65535");
   }
-  const origin = appOrigin(env);
+  const origin = siteOrigin(env, "APP_ORIGIN", "https://phone.example.com");
   return {
     port: Number(portText),
     databaseUrl: postgresUrl(env, "DATABASE_URL"),
@@ -70,6 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/,
       "the SHA-256 fingerprint keytool prints for the Android app's certificate (32 pairs of hex digits joined by colons)",
     ),
+    ntfyOrigin: siteOrigin(env, "NTFY_BASE_URL", "https://ntfy.example.com").origin,
   };
 }
 
@@ -137,6 +140,11 @@ export function loadVoiceConfig(env: NodeJS.ProcessEnv, read: (path: string) => 
     keySecret: secretFile(env, "TWILIO_VOICE_KEY_SECRET_FILE", read),
     twimlAppSid: matching(env, "TWILIO_TWIML_APP_SID", /^AP[0-9a-f]{32}$/, "a TwiML App SID (AP and 32 hex characters)"),
   };
+}
+
+/** The password of ntfy's user `server`, which may only publish to the phone's UnifiedPush topics. */
+export function loadNtfyPassword(env: NodeJS.ProcessEnv, read: (path: string) => string): string {
+  return secretFile(env, "NTFY_SERVER_PASSWORD_FILE", read);
 }
 
 /** Reads the VAPID private key (PEM) from the file named in VAPID_PRIVATE_KEY_FILE. */

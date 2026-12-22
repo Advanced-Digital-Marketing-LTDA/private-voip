@@ -14,7 +14,7 @@ import {
   type Session,
 } from "./auth.js";
 import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, requireApprovedDevice, setUpAccount } from "./devices.js";
-import type { TwilioConfig, VoiceConfig } from "./config.js";
+import type { Config, TwilioConfig, VoiceConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
 import { AUTH_SCRIPT, ENROLL_PAGE, homePage, LOGIN_PAGE, UNAUTHORIZED_PAGE } from "./pages.js";
@@ -189,12 +189,12 @@ const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>
 
 /**
  * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
- * fetches them; `push` tells subscribed browsers that something arrived. `voice` holds the
+ * fetches them; `push` tells subscribed devices that something arrived. `voice` holds the
  * key that signs the browsers' calling passes and the Twilio Voice SDK's browser bundle.
  */
 export function createApp(
   db: pg.Pool,
-  rp: RelyingParty,
+  rp: RelyingParty & Pick<Config, "ntfyOrigin">,
   twilio: TwilioConfig,
   fetchFn: Fetch,
   host: MediaHost,
@@ -452,7 +452,7 @@ export function createApp(
         const device = await requireApprovedDevice(db, session!);
         let sub;
         try {
-          sub = parseSubscription(await body());
+          sub = parseSubscription(await body(), rp.ntfyOrigin);
         } catch (err) {
           if (err instanceof SubscriptionError) throw new HttpError(400, err.message);
           throw err;

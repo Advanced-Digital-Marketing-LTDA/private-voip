@@ -1,5 +1,6 @@
 package com.adm.privatephone
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
@@ -9,13 +10,21 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.adm.privatephone.core.SessionStore
+import com.adm.privatephone.core.toBase64Url
 import com.adm.privatephone.testing.control
 import java.io.ByteArrayOutputStream
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.Before
+import org.unifiedpush.android.connector.UnifiedPush
 
 const val CONTROL = "http://localhost:3101"
+const val ALICE = "+15551230001"
+const val NTFY_APP = "com.adm.testpush"
 private const val WAIT_MS = 30_000L
 
 /** Drives the app as a person does, starting signed out on an empty server. */
@@ -29,6 +38,7 @@ abstract class EmulatorTest {
         control(CONTROL, "reset")
         // Forgets any session without stopping this test, which runs inside the app's process.
         session.token = null
+        UnifiedPush.unregister(context)
         launch()
     }
 
@@ -51,6 +61,48 @@ abstract class EmulatorTest {
     protected fun ready(text: String): BySelector = By.clickable(true).enabled(true).hasChild(By.text(text))
 
     protected fun press(text: String) = find(ready(text)).click()
+
+    protected fun signedIn() {
+        session.token = text("session", "token")
+        launch()
+    }
+
+    protected fun approved() {
+        control(CONTROL, "setUp")
+        signedIn()
+        find(ready("Check again"))
+        control(CONTROL, "approve")
+        press("Check again")
+        find(By.text("New text"))
+    }
+
+    protected fun receive(n: Int, from: String, body: String, files: Map<ByteArray, String> = emptyMap(), missing: Int = 0) {
+        control(CONTROL, "receive", buildJsonObject {
+            put("sid", "SM" + n.toString(16).padStart(32, '0'))
+            put("from", from)
+            put("body", body)
+            put("arrivedAt", "2026-12-01T10:%02d:00.000Z".format(n))
+            put("missing", missing)
+            putJsonArray("files") {
+                files.forEach { (data, type) -> addJsonObject { put("contentType", type); put("data", data.toBase64Url()) } }
+            }
+        })
+    }
+
+    /** Lets an app run in the background, or not, as a person does under App battery usage. */
+    protected fun unrestricted(app: String, yes: Boolean) {
+        device.executeShellCommand("dumpsys deviceidle whitelist ${if (yes) "+" else "-"}$app")
+    }
+
+    protected fun allowNotifications() = InstrumentationRegistry.getInstrumentation().uiAutomation
+        .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+
+    /** Leaves the app and opens it again. */
+    protected fun comeBack() {
+        device.pressHome()
+        waitUntilGone(By.pkg(context.packageName))
+        open(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 
     protected fun text(command: String, field: String) = control(CONTROL, command).jsonObject.getValue(field).jsonPrimitive.content
 }
