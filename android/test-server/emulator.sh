@@ -74,26 +74,26 @@ failed() {
 }
 
 # First the app as it is right after installing, without permission to notify.
-app=com.adm.privatephone
+APP=com.adm.privatephone
 adb install app/build/outputs/apk/debug/app-debug.apk
 adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-fresh=$(adb shell am instrument -w -e package $app.fresh $app.test/androidx.test.runner.AndroidJUnitRunner)
+fresh=$(adb shell am instrument -w -e package $APP.fresh $APP.test/androidx.test.runner.AndroidJUnitRunner)
 echo "$fresh"
 # `am instrument` succeeds even when a test fails.
 grep -q '^OK (1 test)' <<< "$fresh" || failed "the test of a fresh install failed"
 
 # Then a push to that phone while the app isn't running: Android has to start it.
-adb shell am start -W -n $app/.MainActivity
+adb shell am start -W -n $APP/.MainActivity
 adb shell input keyevent KEYCODE_HOME
-timeout 30 bash -c "while adb shell pidof $app; do adb shell am kill $app; sleep 1; done" || failed "the app didn't stop"
+timeout 30 bash -c "while adb shell pidof $APP; do adb shell am kill $APP; sleep 1; done" || failed "the app didn't stop"
 curl -fsS -d '{"kind":"text"}' http://localhost:3101/push
 notified() { adb shell dumpsys notification --noredact | grep -q 'android.title=String (New text)'; }
-export app; export -f notified
+export -f notified
 timeout 60 bash -c 'until notified; do sleep 1; done' || failed "a push didn't wake the stopped app"
-adb uninstall $app.test
-adb uninstall $app
+adb uninstall $APP.test
+adb uninstall $APP
 
-./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notPackage=$app.fresh ||
+./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notPackage=$APP.fresh ||
   failed "the end-to-end tests failed"
 
 # A run that finds no tests also passes, so count them.

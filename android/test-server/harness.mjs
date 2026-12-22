@@ -78,6 +78,8 @@ async function browser() {
   return { token, store, api: { get: (p) => call("GET", p), post: (p, b) => call("POST", p, b ?? {}) } };
 }
 
+const basic = (user, password) => "Basic " + Buffer.from(`${user}:${password}`).toString("base64");
+
 let web = null;
 const commands = {
   async reset() {
@@ -151,15 +153,15 @@ const commands = {
   },
   /** Pushes something that isn't encrypted to every subscribed device, as a server gone wrong could. */
   async pushUnreadable() {
+    const authorization = basic("server", process.env.NTFY_SERVER_PASSWORD);
     for (const { endpoint } of await commands.subscriptions()) {
-      const authorization = `Basic ${Buffer.from(`server:${process.env.NTFY_SERVER_PASSWORD}`).toString("base64")}`;
       const res = await fetch(endpoint, { method: "POST", headers: { authorization }, body: "not encrypted" });
       if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
     }
   },
   /** The messages ntfy still has for an address, read as the phone's user. */
   async kept({ endpoint }) {
-    const authorization = `Basic ${Buffer.from(`phone:${process.env.NTFY_PHONE_PASSWORD}`).toString("base64")}`;
+    const authorization = basic("phone", process.env.NTFY_PHONE_PASSWORD);
     const res = await fetch(`${endpoint.split("?")[0]}/json?poll=1&since=all`, { headers: { authorization } });
     if (!res.ok) throw new Error(`ntfy: ${res.status} ${await res.text()}`);
     return (await res.text()).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line).id);

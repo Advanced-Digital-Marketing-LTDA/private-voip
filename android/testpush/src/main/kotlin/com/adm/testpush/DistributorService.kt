@@ -14,7 +14,7 @@ import android.content.pm.PackageManager.DONT_KILL_APP
 import android.os.IBinder
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -85,7 +85,7 @@ class Registrations : BroadcastReceiver() {
 private fun register(context: Context, app: String, token: String) {
     val alphabet = ('A'..'Z') + ('a'..'z') + ('0'..'9')
     val topic = "up" + String(CharArray(12) { alphabet[Random.nextInt(alphabet.size)] })
-    val connection = URL("$NTFY/$topic/json").openConnection() as HttpURLConnection
+    val connection = URI("$NTFY/$topic/json").toURL().openConnection() as HttpURLConnection
     val credentials = "phone:${checkNotNull(password) { "start DistributorService with the password first" }}"
     connection.setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString(credentials.encodeToByteArray()))
     val registration = Registration(app, connection)

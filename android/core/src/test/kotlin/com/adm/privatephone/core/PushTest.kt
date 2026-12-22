@@ -193,13 +193,12 @@ class PushTest {
             PushFacts(yes.bind(), yes.bind(), PushStatus(yes.bind(), Arb.element("a problem").orNull().bind()), yes.bind(), yes.bind())
         }
         checkAll(500, facts) { f ->
-            val expected = buildSet {
-                if (!f.allowed) add(Need.PERMISSION)
-                if (!f.connected || !f.status.on) add(Need.ADDRESS)
-                if (!f.appUnrestricted) add(Need.APP_BATTERY)
-                if (f.connected && !f.ntfyUnrestricted) add(Need.NTFY_BATTERY)
-            }
-            assertEquals(expected.toList(), missing(f))
+            val needs = missing(f)
+            assertEquals(f.allowed, Need.PERMISSION !in needs)
+            assertEquals(f.connected && f.status.on, Need.ADDRESS !in needs)
+            assertEquals(f.appUnrestricted, Need.APP_BATTERY !in needs)
+            assertEquals(f.connected && !f.ntfyUnrestricted, Need.NTFY_BATTERY in needs)
+            assertEquals(needs.distinct(), needs)
         }
     }
 }

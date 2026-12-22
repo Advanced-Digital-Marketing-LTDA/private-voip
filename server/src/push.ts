@@ -200,7 +200,7 @@ export interface Ntfy {
 
 /** `subject` is the app's origin: the contact push services see in the VAPID token. */
 export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, fetchFn: PushFetch, now: () => Date = () => new Date()): Pusher {
-  const ntfyAuthorization = `Basic ${Buffer.from(`server:${ntfy.password}`).toString("base64")}`;
+  const ntfyLogin = Buffer.from(`server:${ntfy.password}`).toString("base64");
 
   async function sendOne(sub: Subscription, kind: PushKind): Promise<void> {
     const { ttl, urgency } = DELIVERY[kind];
@@ -208,7 +208,7 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
     const res = await fetchFn(sub.endpoint, {
       method: "POST",
       headers: {
-        authorization: toNtfy ? ntfyAuthorization : vapidAuthorization(key, sub.endpoint, subject, now()),
+        authorization: toNtfy ? `Basic ${ntfyLogin}` : vapidAuthorization(key, sub.endpoint, subject, now()),
         "content-encoding": "aes128gcm",
         "content-type": "application/octet-stream",
         ttl: String(ttl),

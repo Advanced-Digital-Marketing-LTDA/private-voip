@@ -18,7 +18,10 @@ docker run -d --name android-test-pg -p 127.0.0.1:55435:5432 -e POSTGRES_PASSWOR
 timeout 90 sh -c "until docker exec android-test-pg pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
 
 ntfy=binwiederhier/ntfy:v2.38.4
-hash() { printf '%s\n%s\n' "$1" "$1" | docker run --rm -i "$ntfy" user hash; }
+hash() {
+  password=$1
+  printf '%s\n%s\n' "$password" "$password" | docker run --rm -i "$ntfy" user hash
+}
 NTFY_SERVER_PASSWORD=$(openssl rand -hex 16)
 server_hash=$(hash "$NTFY_SERVER_PASSWORD"); phone_hash=$(hash "$NTFY_PHONE_PASSWORD")
 export NTFY_SERVER_PASSWORD NTFY_PHONE_PASSWORD NTFY_BASE_URL=http://localhost:3102
