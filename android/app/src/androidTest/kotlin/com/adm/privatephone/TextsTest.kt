@@ -44,7 +44,7 @@ class TextsTest : EmulatorTest() {
     private fun approved() {
         control(CONTROL, "setUp")
         signedIn()
-        find(By.text("Check again").enabled(true))
+        find(ready("Check again"))
         control(CONTROL, "approve")
         press("Check again")
         find(By.text("New text"))
@@ -153,7 +153,7 @@ class TextsTest : EmulatorTest() {
         device.pressHome()
         waitUntilGone(By.text("Send"))
         open(Intent.FLAG_ACTIVITY_NEW_TASK)
-        find(By.text("Send").enabled(true))
+        find(ready("Send"))
         find(By.textContains("Blocked"))
         find(fields.text("Hello"))
     }
@@ -179,7 +179,7 @@ class TextsTest : EmulatorTest() {
         receive(1, ALICE, "Look", mapOf(png() to "image/png"))
         press("Refresh")
         val conversation = find(By.textContains("Look"))
-        find(By.text("Refresh").enabled(true))
+        find(ready("Refresh"))
         session.token = "ended"
         conversation.click()
         find(By.text("Your session ended. Sign in again."))

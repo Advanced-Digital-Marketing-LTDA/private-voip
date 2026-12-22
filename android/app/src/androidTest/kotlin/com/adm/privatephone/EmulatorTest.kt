@@ -47,8 +47,10 @@ abstract class EmulatorTest {
     protected fun waitUntilGone(selector: BySelector) =
         check(device.wait(Until.gone(selector), WAIT_MS)) { "never went away: $selector" }
 
-    /** A button once it can be pressed. */
-    protected fun press(text: String) = find(By.text(text).enabled(true)).click()
+    /** A button that can be pressed. Its label is a node of its own, which says it's enabled even while the button isn't. */
+    protected fun ready(text: String): BySelector = By.clickable(true).enabled(true).hasChild(By.text(text))
+
+    protected fun press(text: String) = find(ready(text)).click()
 
     protected fun text(command: String, field: String) = control(CONTROL, command).jsonObject.getValue(field).jsonPrimitive.content
 }
