@@ -344,6 +344,28 @@ class ElsewhereTest {
     }
 
     @Test
+    fun `refusing a request made signed out never ends a session that begins at that moment`() {
+        elsewhere(401, "") { refusing ->
+            // The sign-in finishes right after the app looks at the session, once the request was refused.
+            val session = object : SessionStore {
+                var saved: String? = null
+                var begun = false
+                override var token: String?
+                    get() = saved.also { if (requests > 0) begin() }
+                    set(value) { saved = value }
+
+                fun begin() {
+                    if (!begun) saved = "new"
+                    begun = true
+                }
+            }
+            assertFails<ApiException> { ServerApi(refusing.origin, session).passkey() }
+            session.begin()
+            assertEquals("new", session.saved)
+        }
+    }
+
+    @Test
     fun `a redirect is refused, so the session never reaches another server`() {
         elsewhere(200, """{"passkey":"x"}""") { other ->
             elsewhere(302, "", location = other.origin + "/api/session") { api ->

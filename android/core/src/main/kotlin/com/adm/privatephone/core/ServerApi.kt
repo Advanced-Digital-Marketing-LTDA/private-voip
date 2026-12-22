@@ -221,8 +221,8 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             val ok = status == HttpURLConnection.HTTP_OK
             val text = (if (ok) connection.inputStream else connection.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
             if (!ok) {
-                // A late answer to an old request must not end a session that began since.
-                if (status == HttpURLConnection.HTTP_UNAUTHORIZED && session.token == token) session.token = null
+                // A late answer to an old request, or to one made signed out, must not end a session that began since.
+                if (status == HttpURLConnection.HTTP_UNAUTHORIZED && token != null && session.token == token) session.token = null
                 throw refusal(status, text)
             }
             connection.headerFields.filterKeys { it.equals("Set-Cookie", ignoreCase = true) }.values.flatten().forEach(::keepCookie)
