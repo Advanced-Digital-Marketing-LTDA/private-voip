@@ -14,7 +14,15 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            build-mode: none
+          - language: java-kotlin
+            build-mode: manual
     permissions:
       contents: read
       security-events: write
@@ -23,8 +31,23 @@ jobs:
       - uses: actions/checkout@v5
       - uses: github/codeql-action/init@v4
         with:
-          languages: javascript-typescript
-          build-mode: none
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: actions/setup-java@v5
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: matrix.language == 'java-kotlin'
+        with:
+          # As in android.yml: without a cache each run downloads everything, and a refused
+          # download fails the build.
+          cache-read-only: false
+      - name: Build the Android app for CodeQL to read
+        if: matrix.language == 'java-kotlin'
+        working-directory: android
+        run: ./gradlew --no-daemon --no-build-cache -PappOrigin=https://phone.example.com :core:compileKotlin :app:compileDebugKotlin
       - uses: github/codeql-action/analyze@v4
         with:
-          category: /language:javascript-typescript
+          category: /language:${{ matrix.language }}

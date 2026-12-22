@@ -100,7 +100,7 @@ Then run the **deploy** workflow (Actions → deploy → Run workflow).
 
 ## Passkeys (PHONE-3)
 
-There is no sign-up page. Every route except `/healthz`, `/login`, `/enroll`, `/auth.js` and the passkey steps under `/api/auth/` answers 401 without a passkey session. To add a passkey, first or later (for example after losing one):
+There is no sign-up page. Every route except `/healthz`, `/login`, `/enroll`, `/auth.js`, `/sw.js`, `/.well-known/assetlinks.json` and the passkey steps under `/api/auth/` answers 401 without a passkey session. To add a passkey, first or later (for example after losing one):
 
 1. Coolify → the resource → Terminal → the `app` container, then run `node dist/src/bin/enroll.js`.
 2. It prints a link like `https://APP_HOST/enroll#…`. Open it within 15 minutes on the device that should hold the passkey, name the passkey, and add it. The link works once.
@@ -305,3 +305,40 @@ After the deploy:
 2. On an approved device, open the app: **Calls** says **Ready**. Allow the microphone when the browser asks.
 3. Call a phone you have: it rings with `TWILIO_PHONE_NUMBER` as the caller. **Mute** and **Hang up** work.
 4. Call the number from that phone: every open app shows **Incoming call from** the caller's number, with **Answer** and **Decline**. The log shows `twilio_call_inbound` and no number.
+
+## Android app (PHONE-10)
+
+A native app for Android 14 and later, without Google Play services. It signs in with a passkey you added on the web. The server accepts it only when it's signed with your key: `/.well-known/assetlinks.json` names that key's certificate to Android, and sign-in checks it again. The key stays on your computer.
+
+On your computer, once:
+
+1. **Signing key.** This needs a JDK (`java -version`). It asks for a new password; save the password in your password manager and keep a copy of `private-phone.p12`, because an update signed with another key won't install over the app.
+
+   ```sh
+   keytool -genkeypair -keystore ~/private-phone.p12 -storetype PKCS12 -alias app \
+     -keyalg EC -groupname secp256r1 -validity 10000 -dname CN=private-phone
+   keytool -list -v -keystore ~/private-phone.p12 -alias app | grep SHA256:
+   ```
+
+2. **Coolify** environment variable, before the deploy (the app doesn't start without it):
+
+   | Variable | Value |
+   | --- | --- |
+   | `ANDROID_CERT_SHA256` | the 32 pairs after `SHA256:`, such as `C1:04:CE:…` |
+
+3. **Build settings**, in this repo's `android/` folder (git ignores the file); replace `APP_HOST`:
+
+   ```sh
+   printf 'appOrigin=https://APP_HOST\nstoreFile=%s\nkeyAlias=app\n' ~/private-phone.p12 > release.properties
+   ```
+
+To build and install, with the Android SDK (`ANDROID_HOME`) and the phone connected with USB debugging on:
+
+```sh
+cd android
+read -rsp 'Keystore password: ' KEYSTORE_PASSWORD; export KEYSTORE_PASSWORD
+./gradlew :app:assembleRelease && "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/release/app-release.apk
+unset KEYSTORE_PASSWORD
+```
+
+Then open **Private phone** and press **Sign in with a passkey**.

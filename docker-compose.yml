@@ -80,6 +80,8 @@ services:
       DATABASE_URL: postgres://voip_app:${VOIP_APP_PASSWORD}@postgres:5432/voip
       # Passkeys are bound to this origin, e.g. https://phone.example.com.
       APP_ORIGIN: ${APP_ORIGIN}
+      # The Android app may sign in only when it's signed with this certificate.
+      ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256}
       # Twilio: texts to TWILIO_PHONE_NUMBER come in by webhook, signed with the shared key,
       # and a catch-up lists any that arrived while the app was down, with the restricted
       # API key. The two secrets are files on the encrypted volume, never variables.

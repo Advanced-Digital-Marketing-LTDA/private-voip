@@ -83,6 +83,7 @@ jobs:
       TWILIO_ACCOUNT_SID: AC11111111111111111111111111111111
       TWILIO_PHONE_NUMBER: "+15005550006"
       TWILIO_WEBHOOK_KEY_ID: webhooks_sharedkey_E2E
+      ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
       E2E_WEBHOOK_KEY_SECRET_FILE: ${{ github.workspace }}/e2e-secrets/twilio-webhook-key-secret
     steps:
       - uses: actions/checkout@v5
@@ -126,6 +127,7 @@ jobs:
           TWILIO_VOICE_KEY_SID=SK33333333333333333333333333333333
           TWILIO_VOICE_KEY_SECRET_FILE=/run/secrets/voip/twilio-voice-key-secret
           TWILIO_TWIML_APP_SID=AP44444444444444444444444444444444
+          ANDROID_CERT_SHA256=$ANDROID_CERT_SHA256
           ENV
 
       - name: The app refuses to start without a setting, with an unreadable secret file, or with no database

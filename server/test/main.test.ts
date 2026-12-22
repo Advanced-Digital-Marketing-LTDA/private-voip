@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
 import pg from "pg";
+import { APP_CERT } from "./helpers/server.js";
 import { TWILIO, VOICE } from "./helpers/twilio.js";
 
 // Runs against the same Postgres server as dbSafety.test.ts (see .github/workflows/infra.yml).
@@ -49,6 +50,7 @@ async function startApp(port: number): Promise<ChildProcess> {
       PORT: String(port),
       DATABASE_URL: appUrl,
       APP_ORIGIN: "https://phone.example.com",
+      ANDROID_CERT_SHA256: APP_CERT,
       TWILIO_ACCOUNT_SID: TWILIO.accountSid,
       TWILIO_PHONE_NUMBER: TWILIO.phoneNumber,
       TWILIO_API_KEY_SID: TWILIO.apiKeySid,

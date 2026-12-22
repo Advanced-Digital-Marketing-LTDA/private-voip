@@ -1,6 +1,6 @@
 # Repository guidance
 
-private-voip is a private phone app for one person: texts and calls on a Twilio number, end-to-end encrypted history, passkey sign-in. The server (`server/`) is Node and TypeScript with no framework, on Postgres, deployed with Coolify on a Contabo server that other projects share. Plans and task state live in the It's a Plan project PHONE.
+private-voip is a private phone app for one person: texts and calls on a Twilio number, end-to-end encrypted history, passkey sign-in. The server (`server/`) is Node and TypeScript with no framework, on Postgres, deployed with Coolify on a Contabo server that other projects share. The Android app (`android/`) is Kotlin and Compose for GrapheneOS, with no Google Play services: `core` holds everything it decides or computes, `app` the screens and Android's own services. Plans and task state live in the It's a Plan project PHONE.
 
 ## Rules
 
@@ -22,6 +22,7 @@ Required for every change, and run in CI on every pull request that changes more
 - Property tests with fast-check for logic that takes any input.
 - Mutation tests with Stryker on Vitest (with `ignoreStatic`). On a pull request the changed files, and on main the whole server, must score at least 80%.
 - End-to-end tests with Playwright in Chromium against the built container (`e2e/`).
+- For `android/core`: functionality tests against the real server (`android/test-server`), property tests with kotest and mutation tests with PIT, at least 80%. For `android/app`: end-to-end tests on an emulator without Google services.
 
 Not allowed: tests that only check that content, text, files or elements exist; mocking a mock (only outside services such as Twilio and push services are stood in for).
 
@@ -31,4 +32,4 @@ Before a pull request, run the PR Review Toolkit agents `pr-test-analyzer` and `
 
 ## Commands
 
-In `server/`: `npm test`, `npm run test:mutation`, `npm run test:mutation:changed -- origin/main`, `npm run scan:secrets` (the tests need `TEST_ADMIN_URL`, `TEST_APP_URL`, `TEST_OWNER_URL` and `TEST_TRUST_ADMIN_URL`; see `.github/workflows/infra.yml`). In `e2e/`: `npx playwright test` against a running container, set up as in `.github/workflows/checks.yml`. Never commit or open a pull request while a test is red.
+In `server/`: `npm test`, `npm run test:mutation`, `npm run test:mutation:changed -- origin/main`, `npm run scan:secrets` (the tests need `TEST_ADMIN_URL`, `TEST_APP_URL`, `TEST_OWNER_URL` and `TEST_TRUST_ADMIN_URL`; see `.github/workflows/infra.yml`). In `e2e/`: `npx playwright test` against a running container, set up as in `.github/workflows/checks.yml`. In `android/`, with `ORG_GRADLE_PROJECT_appOrigin=https://phone.example.com`: `test-server/start.sh` with `ANDROID_CERT_SHA256` as in `.github/workflows/android.yml`, then `APP_URL=http://localhost:3100 CONTROL_URL=http://localhost:3101 ./gradlew :core:test :core:pitest :app:lintDebug`; `test-server/emulator.sh` runs the end-to-end tests where `/dev/kvm` exists. Never commit or open a pull request while a test is red.

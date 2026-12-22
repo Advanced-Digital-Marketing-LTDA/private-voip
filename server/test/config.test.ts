@@ -8,6 +8,7 @@ const ok = {
   PORT: "3000",
   DATABASE_URL: "postgres://voip_app:secret@postgres:5432/voip",
   APP_ORIGIN: "https://phone.example.com",
+  ANDROID_CERT_SHA256: Array(32).fill("A1").join(":"),
 };
 
 test("accepts a postgres URL with a user and a password, and takes the passkey site from APP_ORIGIN", () => {
@@ -16,6 +17,7 @@ test("accepts a postgres URL with a user and a password, and takes the passkey s
     databaseUrl: ok.DATABASE_URL,
     appOrigin: "https://phone.example.com",
     rpID: "phone.example.com",
+    androidCert: ok.ANDROID_CERT_SHA256,
   });
 });
 
@@ -47,6 +49,13 @@ test("refuses an APP_ORIGIN that is missing, plain http, or more than an origin"
     "https://user@phone.example.com",
   ]) {
     assert.throws(() => loadConfig({ ...ok, APP_ORIGIN }), ConfigError, String(APP_ORIGIN));
+  }
+});
+
+test("refuses a signing certificate fingerprint that isn't one as keytool prints it", () => {
+  const cert = ok.ANDROID_CERT_SHA256;
+  for (const bad of [undefined, "", cert.toLowerCase(), cert.replaceAll(":", ""), cert.slice(3), `${cert}:A1`, `${cert}:`, `SHA256: ${cert}`]) {
+    assert.throws(() => loadConfig({ ...ok, ANDROID_CERT_SHA256: bad }), ConfigError, String(bad));
   }
 });
 

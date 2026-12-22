@@ -31,7 +31,24 @@ const LOGIN_FLOW = /^([A-Za-z0-9_-]{16,128})\.(\d{13})\.([A-Za-z0-9_-]{43})$/;
 export interface RelyingParty {
   readonly appOrigin: string;
   readonly rpID: string;
+  /** SHA-256 fingerprint of the certificate the Android app is signed with, as keytool prints it. */
+  readonly androidCert: string;
 }
+
+/** The Android app's id (applicationId in android/app/build.gradle.kts). */
+const ANDROID_PACKAGE = "com.adm.privatephone";
+
+/** How Android names the app in the passkey answers it makes: by its signing certificate. */
+const androidOrigin = (rp: RelyingParty): string =>
+  `android:apk-key-hash:${Buffer.from(rp.androidCert.replaceAll(":", ""), "hex").toString("base64url")}`;
+
+/** Digital Asset Links: tells Android that this app, signed with this certificate, may use the site's passkeys. */
+export const assetLinks = (rp: RelyingParty) => [
+  {
+    relation: ["delegate_permission/common.get_login_creds"],
+    target: { namespace: "android_app", package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: [rp.androidCert] },
+  },
+];
 
 export interface Session {
   readonly passkeyId: string;
@@ -282,7 +299,7 @@ export async function finishLogin(
     const result = await verifyAuthenticationResponse({
       response: response as AuthenticationResponseJSON,
       expectedChallenge: flow.challenge,
-      expectedOrigin: rp.appOrigin,
+      expectedOrigin: [rp.appOrigin, androidOrigin(rp)],
       expectedRPID: rp.rpID,
       credential: { id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports },
       requireUserVerification: true,

@@ -15,9 +15,9 @@ import {
 } from "../src/auth.js";
 import { SoftPasskey } from "./helpers/authenticator.js";
 import { env } from "./helpers/env.js";
+import { RP } from "./helpers/server.js";
 
 const ORIGIN = "https://phone.example.com";
-const RP = { appOrigin: ORIGIN, rpID: "phone.example.com" };
 const pool = new pg.Pool({ connectionString: env("TEST_APP_URL"), max: 4 });
 const admin = new pg.Pool({ connectionString: env("TEST_ADMIN_URL"), max: 1 });
 let warnings: unknown[];

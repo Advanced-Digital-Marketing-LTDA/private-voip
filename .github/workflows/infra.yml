@@ -94,6 +94,7 @@ jobs:
           TWILIO_VOICE_KEY_SID=SK33333333333333333333333333333333
           TWILIO_VOICE_KEY_SECRET_FILE=/run/secrets/voip/twilio-voice-key-secret
           TWILIO_TWIML_APP_SID=AP44444444444444444444444444444444
+          ANDROID_CERT_SHA256=A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1
           ENV
           twilio="--env-file twilio.env -v $PWD/ci-secrets:/run/secrets/voip:ro"
 
