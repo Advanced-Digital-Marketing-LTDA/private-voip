@@ -22,6 +22,7 @@ import com.adm.privatephone.core.ApiException
 import com.adm.privatephone.core.MediaFile
 import com.adm.privatephone.core.OutgoingFile
 import com.adm.privatephone.core.Place
+import com.adm.privatephone.core.UnconfirmedException
 import com.adm.privatephone.core.normalizeNumber
 import com.adm.privatephone.core.passkeyProblem
 import com.adm.privatephone.core.problemText
@@ -146,7 +147,14 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         problem = null
         val draft = draft(number)
         val to = if (number == NEW) normalizeNumber(draft.to) else number
-        io { history.texts.send(to, draft.body, draft.files) }
+        try {
+            io { history.texts.send(to, draft.body, draft.files) }
+        } catch (e: UnconfirmedException) {
+            // The draft stays, and the history shows the text if it did go out.
+            problem = explain(e)
+            load()
+            return@step
+        }
         drafts.remove(number)
         // Another conversation may have been opened meanwhile.
         if (open == number) open = to
@@ -157,9 +165,12 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Adds the chosen pictures to a draft: all of them, or none and the reason. */
     fun attach(uris: List<Uri>) = act {
-        problem = null
-        val draft = picking ?: throw StorageException("The pictures weren't attached. Choose them again.")
+        val draft = picking
         picking = null
+        // Nothing was chosen.
+        if (uris.isEmpty()) return@act
+        problem = null
+        if (draft == null) throw StorageException("The pictures weren't attached. Choose them again.")
         draft.attaching = true
         try {
             draft.files = io { uris.fold(draft.files) { files, uri -> files + read(uri, files) } }
@@ -175,10 +186,13 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Writes the file that was waiting to the place the person chose. */
-    fun save(uri: Uri) = act {
-        problem = null
-        val file = saving ?: throw StorageException("The attachment wasn't saved. Save it again.")
+    fun save(uri: Uri?) = act {
+        val file = saving
         saving = null
+        // No place was chosen.
+        if (uri == null) return@act
+        problem = null
+        if (file == null) throw StorageException("The attachment wasn't saved. Save it again.")
         io {
             val stream = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
                 ?: throw StorageException("The attachment couldn't be saved there.")
@@ -199,8 +213,8 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.e(TAG, "An attachment couldn't be opened", e)
-        Attachment.Failed(problemText(e, BuildConfig.APP_ORIGIN))
+        // No problem to tell means that the sign-in screen has taken this one's place.
+        Attachment.Failed(explain(e).orEmpty())
     }
 
     private fun decode(file: MediaFile): Bitmap =
@@ -244,8 +258,9 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What the screen says; null when it's the sign-in screen, which says that the session ended. */
     private fun explain(e: Exception): String? {
-        Log.e(TAG, "A step failed", e)
-        if (e is ApiException && e.status == UNAUTHORIZED && place is Place.SignedIn) {
+        Log.e(TAG, "Something failed", e)
+        // With a session still there, it's a late answer to a request from before this one began.
+        if (e is ApiException && e.status == UNAUTHORIZED && !api.hasSession && place is Place.SignedIn) {
             // What was being written stays for when this phone is signed in again.
             signedOut(ended = true)
             return null

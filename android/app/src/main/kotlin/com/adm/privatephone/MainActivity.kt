@@ -59,8 +59,8 @@ class MainActivity : ComponentActivity() {
 private fun Phone(model: PhoneViewModel, onSignIn: () -> Unit) {
     // Registered on every screen: if Android stops the app while a choice is open, the answer
     // comes back here at once, and not to whichever conversation is opened next.
-    val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(MAX_FILES)) { uris -> if (uris.isNotEmpty()) model.attach(uris) }
-    val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri -> uri?.let(model::save) }
+    val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(MAX_FILES)) { model.attach(it) }
+    val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { model.save(it) }
     val place = model.place
     val open = model.open
     when {
@@ -85,7 +85,7 @@ private fun Phone(model: PhoneViewModel, onSignIn: () -> Unit) {
 /** Whether a step is running, and what went wrong. */
 @Composable
 fun Status(model: PhoneViewModel, modifier: Modifier = Modifier) {
-    if (model.working) Text(stringResource(R.string.working), modifier)
+    if (model.working) Text(stringResource(R.string.working), modifier.semantics { liveRegion = LiveRegionMode.Polite })
     for (problem in listOfNotNull(model.problem, model.loadProblem)) {
         Text(problem, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive })
     }

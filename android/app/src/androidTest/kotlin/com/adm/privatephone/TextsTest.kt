@@ -159,6 +159,34 @@ class TextsTest : EmulatorTest() {
     }
 
     @Test
+    fun aTextThatMayHaveBeenSentSaysSoAndLoadsTheHistoryToCheckIt() {
+        approved()
+        receive(1, ALICE, "Are you up?")
+        press("Refresh")
+        find(By.textContains("Are you up?")).click()
+        find(fields).text = "Yes"
+        receive(2, ALICE, "Hello?")
+        control(CONTROL, "refuse", buildJsonObject { put("message", "Internal error"); put("status", 500) })
+        press("Send")
+        find(By.textStartsWith("This text may have been sent."))
+        find(shown("Hello?"))
+        find(fields.text("Yes"))
+    }
+
+    @Test
+    fun aSessionThatEndedBeforeAnAttachmentOpensAsksToSignInAgain() {
+        approved()
+        receive(1, ALICE, "Look", mapOf(png() to "image/png"))
+        press("Refresh")
+        val conversation = find(By.textContains("Look"))
+        find(By.text("Refresh").enabled(true))
+        session.token = "ended"
+        conversation.click()
+        find(By.text("Your session ended. Sign in again."))
+        find(By.text("Sign in with a passkey"))
+    }
+
+    @Test
     fun aTextThatArrivedWhileTheAppWasAwayIsThereOnReturn() {
         approved()
         device.pressHome()
