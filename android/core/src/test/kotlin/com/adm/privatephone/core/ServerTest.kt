@@ -285,8 +285,11 @@ class ElsewhereTest {
     }
 
     @Test
-    fun `someone else's 404 isn't taken for a picture that is still on its way`() = elsewhere(404, "no such page") { api ->
-        assertEquals(404, assertFails<ApiException> { api.media("SM1", 0) }.status)
+    fun `someone else's 404 isn't taken for a picture that is still on its way`() {
+        for (body in listOf("no such page", """{"error":"This file isn't stored yet"}""", """{"error":"x","code":"other"}""")) {
+            elsewhere(404, body) { api -> assertEquals(404, assertFails<ApiException> { api.media("SM1", 0) }.status) }
+        }
+        elsewhere(500, """{"error":"x","code":"not_stored_yet"}""") { api -> assertEquals(500, assertFails<ApiException> { api.media("SM1", 0) }.status) }
     }
 
     @Test
@@ -315,6 +318,36 @@ class ElsewhereTest {
     }
 
     @Test
+    fun `a text counts as unsent only when the server says so`() {
+        val unsure = listOf(200 to "<html>", 500 to """{"error":"server error"}""", 502 to "Bad Gateway", 504 to "")
+        for ((status, body) in unsure) elsewhere(status, body) { api -> assertFails<UnconfirmedException> { api.send(BOB, "hello", emptyList()) } }
+        val unsent = listOf(400 to """{"error":"x"}""", 499 to "", 502 to """{"error":"x","code":"not_sent"}""")
+        for ((status, body) in unsent) elsewhere(status, body) { api -> assertEquals(status, assertFails<ApiException> { api.send(BOB, "hello", emptyList()) }.status) }
+    }
+
+    @Test
+    fun `a late answer to an old request doesn't end a session that began since`() {
+        val session = MemorySession("old")
+        elsewhere(401, "") { old ->
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") {
+                session.token = "new"
+                it.sendResponseHeaders(401, -1)
+                it.close()
+            }
+            server.start()
+            try {
+                assertFails<ApiException> { ServerApi("http://localhost:${server.address.port}", session).passkey() }
+            } finally {
+                server.stop(0)
+            }
+            assertEquals("new", session.token)
+            assertFails<ApiException> { ServerApi(old.origin, session).passkey() }
+            assertNull(session.token)
+        }
+    }
+
+    @Test
     fun `a redirect is refused, so the session never reaches another server`() {
         elsewhere(200, """{"passkey":"x"}""") { other ->
             elsewhere(302, "", location = other.origin + "/api/session") { api ->
@@ -336,7 +369,7 @@ class ElsewhereTest {
                 }
             }
             val api = ServerApi("http://127.0.0.1:${socket.localPort}", MemorySession())
-            assertFails<IOException> { api.send(BOB, "hello", emptyList()) }
+            assertFails<UnconfirmedException> { api.send(BOB, "hello", emptyList()) }
             socket.close()
             dropping.join()
             assertEquals(1, received.get())

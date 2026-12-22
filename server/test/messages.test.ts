@@ -188,18 +188,21 @@ test("a send with a bad number or body is refused before Twilio; 1600 characters
   for (const typed of ["+1 (555) 123-4567", "+1.555.123.4567", " +15551234567 "]) assert.equal(M.normalizeNumber(typed), "+15551234567");
 });
 
-test("a text Twilio refuses gives its reason and stores nothing", async () => {
+test("a text Twilio refuses gives its reason, says whether that's certain, and stores nothing", async () => {
   const { a } = await twoApprovedDevices();
-  const refusals: [() => Response, RegExp][] = [
-    [() => new Response(JSON.stringify({ code: 21211, message: "Invalid 'To' Phone Number", status: 400 }), { status: 400 }), /Invalid 'To' Phone Number \(code 21211\)/],
-    [() => new Response(JSON.stringify({ code: 20003, message: "Authenticate", status: 401 }), { status: 401 }), /Authenticate \(code 20003\)/],
+  const refusals: [() => Response, RegExp, string?][] = [
+    [() => new Response(JSON.stringify({ code: 21211, message: "Invalid 'To' Phone Number", status: 400 }), { status: 400 }), /Invalid 'To' Phone Number \(code 21211\)/, "not_sent"],
+    [() => new Response(JSON.stringify({ code: 20003, message: "Authenticate", status: 401 }), { status: 401 }), /Authenticate \(code 20003\)/, "not_sent"],
+    [() => new Response("", { status: 499 }), /Twilio answered 499/, "not_sent"],
+    // Twilio may have taken these.
+    [() => new Response("", { status: 500 }), /Twilio answered 500/],
     [() => new Response("<html>bad gateway</html>", { status: 502 }), /Twilio answered 502/],
     [() => new Response(JSON.stringify({ status: "queued" }), { status: 201 }), /no message SID/],
   ];
-  for (const [answer, reason] of refusals) {
+  for (const [answer, reason, code] of refusals) {
     twilioAnswer = answer;
     await assert.rejects(a.api.post("/api/messages/send", { to: "+15551234567", body: "hi" }), (err: unknown) => {
-      return err instanceof HttpFailure && err.status === 502 && reason.test(err.message);
+      return err instanceof HttpFailure && err.status === 502 && reason.test(err.message) && err.code === code;
     });
   }
   assert.equal(twilioCalls.length, refusals.length);

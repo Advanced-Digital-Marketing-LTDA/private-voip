@@ -341,4 +341,4 @@ read -rsp 'Keystore password: ' KEYSTORE_PASSWORD; export KEYSTORE_PASSWORD
 unset KEYSTORE_PASSWORD
 ```
 
-Then open **Private phone** and press **Sign in with a passkey**.
+Then open **Private phone** and press **Sign in with a passkey**. The first time, the phone shows an eight-character code: approve it in the web app if the codes match, or enter the recovery key on the phone. After that it shows your texts and sends new ones. Its key is made in Android Keystore and can't be copied off the phone; opened texts are only ever in memory. Uninstalling the app deletes the key, so the phone needs approving again.

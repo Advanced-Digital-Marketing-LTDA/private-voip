@@ -4,6 +4,33 @@
     <string name="sign_in">Sign in with a passkey</string>
     <string name="sign_out">Sign out</string>
     <string name="signed_in">Signed in with the passkey “%1$s”.</string>
+    <string name="session_ended">Your session ended. Sign in again.</string>
     <string name="try_again">Try again</string>
     <string name="working">Working…</string>
+    <string name="not_set_up">Encryption isn’t set up yet. Set it up in the web app, then check again.</string>
+    <string name="check_again">Check again</string>
+    <string name="waiting">In the web app, on a device that can already read your history, approve the device with this code:</string>
+    <string name="or_recovery_key">Or enter your recovery key here.</string>
+    <string name="recovery_key">Recovery key</string>
+    <string name="use_recovery_key">Use recovery key</string>
+    <string name="new_text">New text</string>
+    <string name="refresh">Refresh</string>
+    <string name="no_texts">No texts yet.</string>
+    <string name="back">Back</string>
+    <string name="to">To</string>
+    <string name="message">Message</string>
+    <string name="send">Send</string>
+    <string name="attach_pictures">Attach pictures</string>
+    <string name="remove_pictures">Remove</string>
+    <plurals name="pictures_attached">
+        <item quantity="one">%1$d picture attached</item>
+        <item quantity="other">%1$d pictures attached</item>
+    </plurals>
+    <string name="received_at">Received %1$s</string>
+    <string name="sent_at">Sent %1$s</string>
+    <string name="picture">Picture %1$d</string>
+    <string name="attachment_opening">Opening attachment %1$d…</string>
+    <string name="attachment_not_stored">Refresh later: Twilio still has attachment %1$d.</string>
+    <string name="attachment_save">Save attachment %1$d</string>
+    <string name="attachment_failed">Couldn’t open attachment %1$d. %2$s</string>
 </resources>

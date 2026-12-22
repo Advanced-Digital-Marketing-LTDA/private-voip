@@ -2,12 +2,17 @@ package com.adm.privatephone
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import com.adm.privatephone.core.Account
 import com.adm.privatephone.core.ServerApi
 import com.adm.privatephone.core.SessionStore
 
 class PhoneApp : Application() {
     val session: SessionStore by lazy { SavedSession(this) }
     val api by lazy { ServerApi(BuildConfig.APP_ORIGIN, session) }
+
+    /** The web app shows the phone's model next to its approval code. */
+    val account by lazy { Account(api, DeviceKey(), Build.MODEL) }
 }
 
 class StorageException(message: String) : Exception(message)

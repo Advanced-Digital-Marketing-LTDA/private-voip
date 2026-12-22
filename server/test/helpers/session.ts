@@ -9,6 +9,7 @@ export class HttpFailure extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: unknown,
   ) {
     super(message);
   }
@@ -28,7 +29,7 @@ export async function signedInApi(admin: pg.Pool, base: string) {
     if (method === "POST") Object.assign(headers, { origin: ORIGIN, "content-type": "application/json" });
     const res = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) throw new HttpFailure(res.status, String(data.error));
+    if (!res.ok) throw new HttpFailure(res.status, String(data.error), data.code);
     return data;
   }
   return { get: (path: string) => call("GET", path), post: (path: string, body: unknown = {}) => call("POST", path, body) };
