@@ -265,6 +265,25 @@ class TextsTest : EmulatorTest() {
     }
 
     @Test
+    fun signingOutForgetsWhatWasBeingWritten() {
+        approved()
+        receive(1, ALICE, "Are you up?")
+        press("Refresh")
+        find(By.textContains("Are you up?")).click()
+        find(fields).text = "Yes"
+        press("Back")
+        press("Sign out")
+        find(ready("Sign in with a passkey"))
+        session.token = text("session", "token")
+        device.pressHome()
+        waitUntilGone(By.text("Sign in with a passkey"))
+        open(Intent.FLAG_ACTIVITY_NEW_TASK)
+        find(By.textContains("Are you up?")).click()
+        find(ready("Send"))
+        assertEquals("", find(fields).text.orEmpty().removePrefix("Message"))
+    }
+
+    @Test
     fun aPictureThatArrivesLaterOpensAfterARefreshAndADamagedOneIsNotBlamedOnTheServer() {
         approved()
         receive(1, ALICE, "", missing = 1)

@@ -326,6 +326,20 @@ class ElsewhereTest {
     }
 
     @Test
+    fun `any refusal of the request, and nothing else without the server's word, means that a text wasn't sent`() = property {
+        checkAll(300, Arb.int(400..599), Arb.element(null, "not_sent", "other")) { status, code ->
+            val body = buildJsonObject {
+                put("error", "x")
+                code?.let { put("code", it) }
+            }
+            elsewhere(status, body.toString()) { api ->
+                val failure = assertFails<Exception> { api.send(BOB, "hello", emptyList()) }
+                assertEquals(if (status < 500 || code == "not_sent") ApiException::class else UnconfirmedException::class, failure::class)
+            }
+        }
+    }
+
+    @Test
     fun `a late answer to an old request doesn't end a session that began since`() {
         val session = MemorySession("old")
         elsewhere(401, "") { old ->
