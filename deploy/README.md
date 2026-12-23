@@ -83,7 +83,7 @@ Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sb
    | `VOIP_APP_PASSWORD` | new password (hex only: it goes into a URL) |
    | `NTFY_BASE_URL` | `https://NTFY_HOST` |
    | `APP_ORIGIN` | `https://APP_HOST` (passkeys are tied to it, so changing it later means adding passkeys again) |
-   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`. With **Literal** on in Coolify, paste the hash as it is; with it off, write each `$` as `$$`. `ntfy` doesn't start if any of the three is wrong |
+   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`. With **Literal** on in Coolify, paste the hash as it is; with it off, write each `$` as `$$`. `ntfy` doesn't start if any of the three isn't a valid hash; with a valid hash of another password it starts and refuses the login |
 
 4. Settings → API: turn on API access. Keys & Tokens → new token with **read** and **deploy** only, limited to this resource.
 
