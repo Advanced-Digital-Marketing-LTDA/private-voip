@@ -17,4 +17,5 @@ jobs:
     uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@7026b8db5b239a960faea0921bbe1d1bef330854
     with:
       tools-ref: 7026b8db5b239a960faea0921bbe1d1bef330854
-    secrets: inherit
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
