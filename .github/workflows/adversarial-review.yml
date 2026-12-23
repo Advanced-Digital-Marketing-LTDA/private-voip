@@ -13,8 +13,8 @@ concurrency:
 
 jobs:
   adversarial-review:
-    # Langlo main, merge of PR 42; tools-ref must be the same commit
-    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@9a946fb019ef1108cd461c1682cd4515a0244683
+    # Langlo main, merge of PR 199; tools-ref must be the same commit
+    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@7026b8db5b239a960faea0921bbe1d1bef330854
     with:
-      tools-ref: 9a946fb019ef1108cd461c1682cd4515a0244683
+      tools-ref: 7026b8db5b239a960faea0921bbe1d1bef330854
     secrets: inherit
