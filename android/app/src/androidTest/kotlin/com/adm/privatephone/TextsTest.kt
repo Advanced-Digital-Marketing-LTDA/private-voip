@@ -143,6 +143,7 @@ class TextsTest : EmulatorTest() {
         find(shown("Hello?"))
         // Leaving and coming back keeps the text and its warning.
         press("Back")
+        waitUntilGone(fields)
         find(By.textContains("Hello?")).click()
         find(warning)
         find(fields.text("Yes")).text = ""
