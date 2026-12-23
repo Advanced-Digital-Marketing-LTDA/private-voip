@@ -122,7 +122,7 @@ services:
       NTFY_CACHE_DURATION: "24h"
       NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all
-      # bcrypt hashes from `ntfy user hash`; '$' must be written as '$$'.
+      # bcrypt hashes from `ntfy user hash`; in Coolify, '$' is written as '$$' unless Literal is on.
       NTFY_AUTH_USERS: server:${NTFY_SERVER_HASH}:user,phone:${NTFY_PHONE_HASH}:user,reminder:${NTFY_REMINDER_HASH}:user
       # The server may only publish to UnifiedPush topics; the phone may only read them.
       # The host's unlock reminder may only publish to "unlock"; the phone reads it.

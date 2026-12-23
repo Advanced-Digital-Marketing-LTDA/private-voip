@@ -83,7 +83,7 @@ Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sb
    | `VOIP_APP_PASSWORD` | new password (hex only: it goes into a URL) |
    | `NTFY_BASE_URL` | `https://NTFY_HOST` |
    | `APP_ORIGIN` | `https://APP_HOST` (passkeys are tied to it, so changing it later means adding passkeys again) |
-   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, with each `$` written as `$$` |
+   | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`. With **Literal** on in Coolify, paste the hash as it is; with it off, write each `$` as `$$`. `ntfy` doesn't start if any of the three is wrong |
 
 4. Settings → API: turn on API access. Keys & Tokens → new token with **read** and **deploy** only, limited to this resource.
 
@@ -356,7 +356,7 @@ sudo chown 1000:1000 /srv/private-voip/secrets/ntfy-server-password
 sudo chmod 400 /srv/private-voip/secrets/ntfy-server-password
 ```
 
-If you no longer have it, make a new one: `openssl rand -hex 32`, hash it with `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, and put the hash in Coolify as `NTFY_SERVER_HASH`, with each `$` written as `$$`. `NTFY_BASE_URL` is already in Coolify, and nothing else changes there.
+If you no longer have it, make a new one: `openssl rand -hex 32`, hash it with `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`, and put the hash in Coolify as `NTFY_SERVER_HASH`: as it is with **Literal** on, or with each `$` written as `$$` with it off. `NTFY_BASE_URL` is already in Coolify, and nothing else changes there.
 
 After the deploy, on the phone:
 
