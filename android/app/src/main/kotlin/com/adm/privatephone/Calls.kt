@@ -71,7 +71,7 @@ class Calls(private val phone: PhoneApp) {
                 if (call != null) line.caller(key, call.from)
                 call?.msLeft ?: 0
             } catch (e: Exception) {
-                line.warn(key, explain(e))
+                line.warnRinging(key, explain(e))
                 LONGEST_RING_MS
             }
             delay(left)
@@ -260,7 +260,8 @@ class Calls(private val phone: PhoneApp) {
             val order = listOf(CallEndpointCompat.TYPE_WIRED_HEADSET, CallEndpointCompat.TYPE_BLUETOOTH, CallEndpointCompat.TYPE_EARPIECE)
             val wanted = if (on) speaker.firstOrNull() else others.filter { it.type in order }.minByOrNull { order.indexOf(it.type) }
             val changed = wanted != null && requestEndpointChange(wanted) is CallControlResult.Success
-            if (!changed) line.warn(key, phone.getString(R.string.sound_stays))
+            val problem = phone.getString(R.string.sound_stays)
+            if (changed) line.settled(key, problem) else line.warn(key, problem)
         }
     }
 }

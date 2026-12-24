@@ -32,6 +32,12 @@ class Line(private val show: (LiveCall?) -> Unit) {
     /** Something went wrong that the call may survive; null once it's right again. */
     fun warn(key: Int, problem: String?): Boolean = tell(key) { it.copy(problem = problem) }
 
+    /** Something went wrong with the ringing, which no longer matters once the call is answered. */
+    fun warnRinging(key: Int, problem: String): Boolean = change(key, Stage.RINGING) { it.copy(problem = problem) }
+
+    /** What `warn` said is right again; any other problem stays. */
+    fun settled(key: Int, problem: String): Boolean = call?.problem == problem && warn(key, null)
+
     fun answer(key: Int): Boolean = change(key, Stage.RINGING) { it.copy(stage = Stage.CONNECTING, problem = null) }
 
     fun connected(key: Int): Boolean = change(key, Stage.CONNECTING) { it.copy(stage = Stage.TALKING) }
@@ -48,7 +54,7 @@ class Line(private val show: (LiveCall?) -> Unit) {
     /** Ends a call and keeps saying why. The call as it was, or null if it was over already. */
     fun fail(key: Int, problem: String): LiveCall? = finish(key) { it.copy(stage = Stage.FAILED, problem = problem) }
 
-    /** Says what went wrong with a call that is over, unless another one has begun. */
+    /** Says what went wrong with a call that is over, unless another one is on. */
     fun report(over: LiveCall, problem: String): Boolean {
         if (call != null) return false
         set(over.copy(stage = Stage.FAILED, problem = problem))

@@ -138,6 +138,33 @@ class LineTest {
     }
 
     @Test
+    fun `what goes wrong with the ringing shows only until the call is answered`() {
+        val key = checkNotNull(line.ring("a"))
+        assertTrue(line.warnRinging(key, "Can't reach the server"))
+        assertEquals("Can't reach the server", now?.problem)
+        line.answer(key)
+        assertFalse(line.warnRinging(key, "Can't reach the server"))
+        line.connected(key)
+        assertFalse(line.warnRinging(key, "Can't reach the server"))
+        assertEquals(LiveCall(key, "a", null, Stage.TALKING), now)
+    }
+
+    @Test
+    fun `a warning that is settled goes, and another one stays`() {
+        val key = checkNotNull(line.place(ALICE))
+        line.warn(key, "The sound didn't move")
+        assertFalse(line.settled(key + 1, "The sound didn't move"))
+        assertTrue(line.settled(key, "The sound didn't move"))
+        assertNull(now?.problem)
+        line.warn(key, "The connection is bad")
+        assertFalse(line.settled(key, "The sound didn't move"))
+        assertEquals("The connection is bad", now?.problem)
+        line.fail(key, "why")
+        assertFalse(line.settled(key, "why"))
+        assertEquals("why", now?.problem)
+    }
+
+    @Test
     fun `the server's word that a call is over ends that call's ringing, and nothing else`() {
         val key = checkNotNull(line.ring("a"))
         assertFalse(line.over("b"))
@@ -175,6 +202,8 @@ class LineTest {
         val key = line.ring("b")
         assertFalse(line.report(over, "The caller still waits"))
         assertEquals(key, now?.key)
+        line.end(checkNotNull(key))
+        assertTrue(line.report(over, "The caller still waits"), "its caller still waits, whatever came after")
     }
 
     @Test
