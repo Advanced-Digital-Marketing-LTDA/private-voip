@@ -584,7 +584,9 @@ export function createApp(
       access: "session",
       async handle({ res, session, body }) {
         await requireApprovedDevice(db, session!);
-        if (!calls.decline(String((await body()).id))) throw new HttpError(409, "The call isn't ringing any more");
+        const { id } = await body();
+        if (typeof id !== "string") throw new HttpError(400, "id is missing");
+        if (!calls.decline(id)) throw new HttpError(409, "The call isn't ringing any more");
         json(res, 200, { ok: true });
       },
     },

@@ -20,6 +20,9 @@ class Line(private val show: (LiveCall?) -> Unit) {
     private var call: LiveCall? = null
     private var lastKey = 0
 
+    /** A call that is over, and what went wrong with it, not shown yet. */
+    private var unsaid: LiveCall? = null
+
     /** A call comes in; its key, or null if the line is taken. */
     fun ring(id: String): Int? = begin(id, null, Stage.RINGING)
 
@@ -54,11 +57,10 @@ class Line(private val show: (LiveCall?) -> Unit) {
     /** Ends a call and keeps saying why. The call as it was, or null if it was over already. */
     fun fail(key: Int, problem: String): LiveCall? = finish(key) { it.copy(stage = Stage.FAILED, problem = problem) }
 
-    /** Says what went wrong with a call that is over, unless another one is on. */
-    fun report(over: LiveCall, problem: String): Boolean {
-        if (call != null) return false
-        set(over.copy(stage = Stage.FAILED, problem = problem))
-        return true
+    /** Says what went wrong with a call that is over: now, or once the line is free. */
+    fun report(over: LiveCall, problem: String) {
+        unsaid = over.copy(stage = Stage.FAILED, problem = problem)
+        if (call == null) set(null)
     }
 
     private fun begin(id: String?, number: String?, stage: Stage): Int? {
@@ -86,8 +88,8 @@ class Line(private val show: (LiveCall?) -> Unit) {
     }
 
     private fun set(next: LiveCall?) {
-        call = next
-        show(next)
+        call = next ?: unsaid.also { unsaid = null }
+        show(call)
     }
 }
 

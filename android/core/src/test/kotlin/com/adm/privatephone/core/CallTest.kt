@@ -194,16 +194,24 @@ class LineTest {
     }
 
     @Test
-    fun `what goes wrong after a call shows only while no other call is on`() {
+    fun `what goes wrong after a call shows at once on a free line, and otherwise once the line is free`() {
         val over = checkNotNull(line.end(checkNotNull(line.ring("a"))))
-        assertTrue(line.report(over, "The caller still waits"))
-        assertEquals(over.copy(stage = Stage.FAILED, problem = "The caller still waits"), now)
+        val told = over.copy(stage = Stage.FAILED, problem = "The caller still waits")
+        line.report(over, "The caller still waits")
+        assertEquals(told, now)
         line.end(over.key)
-        val key = line.ring("b")
-        assertFalse(line.report(over, "The caller still waits"))
-        assertEquals(key, now?.key)
-        line.end(checkNotNull(key))
-        assertTrue(line.report(over, "The caller still waits"), "its caller still waits, whatever came after")
+        assertNull(now)
+
+        val key = checkNotNull(line.ring("b"))
+        line.report(over, "The caller still waits")
+        assertEquals(LiveCall(key, "b", null, Stage.RINGING), now)
+        line.answer(key)
+        assertEquals(LiveCall(key, "b", null, Stage.CONNECTING), now)
+        line.end(key)
+        assertEquals(told, now)
+        line.end(over.key)
+        assertNull(now, "it is said once")
+        assertNotNull(line.ring("c"))
     }
 
     @Test

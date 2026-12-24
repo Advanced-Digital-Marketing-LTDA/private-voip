@@ -243,7 +243,7 @@ test("declining hangs up on the caller and the browsers; Twilio's retry of that 
   assert.deepEqual(new Set(hungUp().map(([url]) => url)), new Set([`${CALLS}/${sid}.json`, `${CALLS}/${BROWSER_LEG}.json`]));
   assert.equal((await postVoice("/twilio/voice/inbound", inbound({ CallSid: sid }))).text, HANG_UP);
   await rejectsWith(api.post("/api/calls/decline", { id }), 409);
-  await rejectsWith(api.post("/api/calls/decline", {}), 409);
+  for (const bad of [{}, { id: null }, { id: 5 }]) await rejectsWith(api.post("/api/calls/decline", bad), 400);
 });
 
 test("the caller hanging up while waiting, as Twilio reports it for the number, stops the ringing", async () => {
@@ -355,8 +355,8 @@ test("hanging up on a call that is already over is no error; any other refusal i
   const ring = { to: "client:phone", url: ORIGIN, seconds: 30 };
   await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 401 to starting a call: error 70051" }, "Twilio's own words can repeat the caller's number");
   twilioAnswers = () => new Response("oops", { status: 502 });
-  await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 502 to starting a call, with no error code" });
-  await assert.rejects(endCall(TWILIO, CALL, twilioCalls), { message: "Twilio answered 502 to hanging up, with no error code" });
+  await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 502 to starting a call, and no error code could be read" });
+  await assert.rejects(endCall(TWILIO, CALL, twilioCalls), { message: "Twilio answered 502 to hanging up, and no error code could be read" });
   twilioAnswers = () => Response.json({ sid: "nope" }, { status: 201 });
   await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio started a call but gave no call SID" });
 });

@@ -206,7 +206,7 @@ class CallsTest : EmulatorTest() {
         await("the ringing to stop") { phone.calls.live.value == null }
         await("the failure") { phone.calls.live.value?.stage == Stage.FAILED }
         device.openNotification()
-        find(By.textStartsWith("The caller may still hear ringing")).click()
+        find(By.textStartsWith("The caller may have gone on hearing ringing")).click()
         press("Close")
         await("the notification gone") { notices().none { it.startsWith("The caller") } }
     }

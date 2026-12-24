@@ -62,7 +62,7 @@
     <string name="too_late">Another device answered first, or the caller hung up.</string>
     <string name="put_aside">The call ended because Android gave the sound to another call.</string>
     <string name="reconnecting">The connection dropped. Reconnecting… (%1$s)</string>
-    <string name="caller_not_told">The caller may still hear ringing. %1$s</string>
+    <string name="caller_not_told">The caller may have gone on hearing ringing. %1$s</string>
     <string name="refresh">Refresh</string>
     <string name="no_texts">No texts yet.</string>
     <string name="back">Back</string>

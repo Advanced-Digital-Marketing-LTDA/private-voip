@@ -206,8 +206,7 @@ async function postCalls(config: TwilioConfig, path: string, form: Record<string
   });
 }
 
-/** What an error says when Twilio's refusal holds no code, or nothing that can be read. */
-const NO_CODE = ", with no error code";
+const NO_CODE = ", and no error code could be read";
 
 /** Twilio's own code and message, if its refusal holds them. */
 async function refusal(res: Response): Promise<{ code: number | null; message: string }> {
