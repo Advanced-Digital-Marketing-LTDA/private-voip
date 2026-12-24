@@ -355,7 +355,8 @@ test("hanging up on a call that is already over is no error; any other refusal i
   const ring = { to: "client:phone", url: ORIGIN, seconds: 30 };
   await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 401 to starting a call: error 70051" }, "Twilio's own words can repeat the caller's number");
   twilioAnswers = () => new Response("oops", { status: 502 });
-  await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 502 to starting a call" });
+  await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio answered 502 to starting a call, with no error code" });
+  await assert.rejects(endCall(TWILIO, CALL, twilioCalls), { message: "Twilio answered 502 to hanging up, with no error code" });
   twilioAnswers = () => Response.json({ sid: "nope" }, { status: 201 });
   await assert.rejects(startCall(TWILIO, ring, twilioCalls), { message: "Twilio started a call but gave no call SID" });
 });

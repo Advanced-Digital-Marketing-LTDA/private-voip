@@ -573,7 +573,7 @@ export function createApp(
       access: "session",
       async handle({ req, res, session }) {
         await requireApprovedDevice(db, session!);
-        const call = calls.view(new URL(req.url!, origin).searchParams.get("id") ?? "");
+        const call = calls.view(new URL(req.url ?? "/", "http://local").searchParams.get("id") ?? "");
         if (call === null) throw new HttpError(404, "The server knows no such call", "no_such_call");
         json(res, 200, call);
       },
@@ -680,7 +680,7 @@ export function createApp(
           console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not this app's call to its browsers" }));
           throw new HttpError(403, "not this app's call");
         }
-        answer(res, new URL(req.url!, origin).searchParams.get("call") ?? "", callSid(params));
+        answer(res, new URL(req.url ?? "/", "http://local").searchParams.get("call") ?? "", callSid(params));
       },
     },
     {

@@ -206,6 +206,9 @@ async function postCalls(config: TwilioConfig, path: string, form: Record<string
   });
 }
 
+/** What an error says when Twilio's refusal holds no code, or nothing that can be read. */
+const NO_CODE = ", with no error code";
+
 /** Twilio's own code and message, if its refusal holds them. */
 async function refusal(res: Response): Promise<{ code: number | null; message: string }> {
   const { code, message } = (await res.json().catch(() => ({}))) as { code?: unknown; message?: unknown };
@@ -219,7 +222,7 @@ export async function startCall(config: TwilioConfig, call: { to: string; url: s
   // Twilio's words can repeat `to`, which holds the caller's number; its code can't.
   if (res.status !== 201) {
     const { code } = await refusal(res);
-    throw new Error(`Twilio answered ${res.status} to starting a call` + (code === null ? "" : `: error ${code}`));
+    throw new Error(`Twilio answered ${res.status} to starting a call` + (code === null ? NO_CODE : `: error ${code}`));
   }
   const { sid } = (await res.json()) as { sid?: unknown };
   if (typeof sid !== "string" || !CALL_SID.test(sid)) throw new Error("Twilio started a call but gave no call SID");
@@ -234,7 +237,7 @@ export async function endCall(config: TwilioConfig, sid: string, fetchFn: Fetch)
   const res = await postCalls(config, `/${sid}`, { Status: "completed" }, fetchFn);
   if (res.status === 200) return;
   const { code, message } = await refusal(res);
-  if (code !== CALL_NOT_IN_PROGRESS) throw new Error(`Twilio answered ${res.status} to hanging up` + (code === null ? "" : `: ${code} ${message}`));
+  if (code !== CALL_NOT_IN_PROGRESS) throw new Error(`Twilio answered ${res.status} to hanging up` + (code === null ? NO_CODE : `: ${code} ${message}`));
 }
 
 async function fetchPage(fetchFn: Fetch, url: string, authorization: string): Promise<{ messages: ListedMessage[]; next: string | null }> {
