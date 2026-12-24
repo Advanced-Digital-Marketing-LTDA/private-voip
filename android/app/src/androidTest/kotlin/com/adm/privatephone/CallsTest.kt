@@ -72,6 +72,8 @@ private class StandInTwilio : VoiceService {
 /** How soon news of a call must take effect: well before its 60 seconds of ringing end it anyway. */
 private const val SOON_MS = 15_000L
 
+private const val PIN = "1234"
+
 /** Calls through the real server and ntfy, on the phone's real screens. */
 class CallsTest : EmulatorTest() {
     private val phone get() = context.applicationContext as PhoneApp
@@ -92,7 +94,9 @@ class CallsTest : EmulatorTest() {
     fun endAnyCall() {
         phone.mainExecutor.execute { phone.calls.live.value?.let { phone.calls.end(it.key) } }
         device.wakeUp()
+        if (keyguard.isDeviceSecure) device.executeShellCommand("locksettings clear --old $PIN")
         device.executeShellCommand("wm dismiss-keyguard")
+        await("the phone unlocked") { !keyguard.isKeyguardLocked }
     }
 
     /** ALICE calls; the call's id and the leg she's on. */
@@ -105,9 +109,14 @@ class CallsTest : EmulatorTest() {
 
     private fun awaitHungUp(caller: String) = await("the caller's call to end", SOON_MS) { caller in hungUp() }
 
+    private val keyguard get() = context.getSystemService(KeyguardManager::class.java)
+
+    /** Locks the phone with a PIN, without which the emulator has no lock screen. */
     private fun lock() {
         leave()
+        device.executeShellCommand("locksettings set-pin $PIN")
         device.sleep()
+        await("the phone locked") { keyguard.isDeviceLocked }
     }
 
     /** Whether the phone makes the sound of a ringtone. */
@@ -134,22 +143,21 @@ class CallsTest : EmulatorTest() {
         waitUntilGone(By.text("On a call"))
         await("the end of this phone's leg") { leg.hungUp }
         // Nothing of the app shows without unlocking the phone.
-        assertTrue(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+        assertTrue(keyguard.isDeviceLocked)
         waitUntilGone(By.pkg(context.packageName))
     }
 
     @Test
-    fun theSpeakerButtonMovesTheSoundEveryTime() {
+    fun theSpeakerButtonSaysSoWhenThereIsNothingElseToPlayOn() {
         callIn()
         pressInNotification("Answer")
         find(By.text("On a call"))
-        assertFalse(phone.calls.onSpeaker.value)
-        repeat(2) {
-            find(By.text("Speaker")).click()
-            await("the speaker") { phone.calls.onSpeaker.value }
-            find(By.text("Speaker")).click()
-            await("the earpiece") { !phone.calls.onSpeaker.value }
-        }
+        // The emulator has a loudspeaker and no earpiece.
+        await("the speaker") { phone.calls.onSpeaker.value }
+        find(By.text("Speaker")).click()
+        find(By.text(context.getString(R.string.sound_stays)))
+        assertTrue(phone.calls.onSpeaker.value)
+        assertFalse(twilio.legs.single().hungUp)
     }
 
     @Test

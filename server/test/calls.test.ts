@@ -315,10 +315,10 @@ test("whatever happens in whatever order, one leg at most gets the caller, and n
       }
       await vi.advanceTimersByTimeAsync(RING_S * 1000 + JOIN_MS);
       assert.ok(admitted.size <= 1);
-      assert.equal(book.view(id)?.ringing ?? false, false);
+      assert.notEqual(book.view(id)?.ringing, true);
       assert.deepEqual(pushed.map(([kind]) => kind), ["call", "call-over"], "the phones are told once");
       assert.ok(answered || callerLeft || ended.includes(CALLER), "the caller is left waiting");
-      assert.ok(admitted.has(BROWSER) || ended.includes(BROWSER), "the browsers are left ringing");
+      assert.ok([...admitted, ...ended].includes(BROWSER), "the browsers are left ringing");
     }),
   );
 });

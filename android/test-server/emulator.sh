@@ -94,7 +94,12 @@ timeout 60 bash -c 'until notified; do sleep 1; done' || failed "a push didn't w
 
 # And a call, with the phone locked too: within 15 seconds it covers the screen.
 stop_app
+# Without a PIN the emulator has no lock screen.
+adb shell locksettings set-pin 1234
 adb shell input keyevent KEYCODE_SLEEP
+locked() { adb shell dumpsys trust | grep -q 'deviceLocked=1'; }
+export -f locked
+timeout 30 bash -c 'until locked; do sleep 0.5; done' || failed "the phone didn't lock"
 curl -fsS -d '{"from":"+15551230001"}' http://localhost:3101/callIn
 rings() { adb shell dumpsys activity activities | grep -q "ResumedActivity.*$APP/.CallActivity"; }
 export APP
@@ -102,6 +107,7 @@ export -f rings
 timeout 15 bash -c 'until rings; do sleep 0.5; done' || failed "a call didn't ring on the locked phone within 15 seconds"
 adb shell am force-stop $APP
 adb shell input keyevent KEYCODE_WAKEUP
+adb shell locksettings clear --old 1234
 adb shell wm dismiss-keyguard
 adb uninstall $APP.test
 adb uninstall $APP

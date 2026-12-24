@@ -192,21 +192,23 @@ class LineTest {
                 val before = current
                 val key = (before?.key ?: 0) - back
                 val applies = applies(step, before, news = back == 0 && before != null)
-                val applied = when (step) {
-                    "ring" -> line.ring("id") != null
-                    "place" -> line.place(ALICE) != null
-                    "answer" -> line.answer(key)
-                    "connected" -> line.connected(key)
-                    "end" -> line.end(key)?.also { assertEquals(before, it) } != null
-                    "fail" -> line.fail(key, "why")?.also { assertEquals(before, it) } != null
-                    else -> line.over("id")
-                }
-                assertEquals(applies, applied)
+                assertEquals(applies, line.take(step, key, before))
                 if (!applies) assertEquals(before, current)
                 val waits = current?.let { it.id != null && it.stage in setOf(Stage.RINGING, Stage.CONNECTING) } ?: false
                 assertEquals(waits, current?.callerWaits ?: false)
             }
         }
+    }
+
+    /** Does a step, and says whether the line took it. */
+    private fun Line.take(step: String, key: Int, before: LiveCall?): Boolean = when (step) {
+        "ring" -> ring("id") != null
+        "place" -> place(ALICE) != null
+        "answer" -> answer(key)
+        "connected" -> connected(key)
+        "end" -> end(key)?.also { assertEquals(before, it) } != null
+        "fail" -> fail(key, "why")?.also { assertEquals(before, it) } != null
+        else -> over("id")
     }
 
     /** Whether a step changes anything; `news` is whether it's about the call that is on. */

@@ -106,19 +106,21 @@ export class CallBook {
     const call = this.#byId.get(id);
     if (call === undefined || call.state === "over") return;
     if (event === "conference-end") this.#callerGone(call);
-    if (event === "participant-join" && sid !== null && sid === call.leg) this.#answered(call);
+    if (sid === null) return;
+    if (event === "participant-join") this.#joined(call, sid);
     if (event === "participant-leave") this.#left(call, sid);
   }
 
-  #answered(call: Call): void {
+  #joined(call: Call, sid: string): void {
+    if (sid !== call.leg) return;
     call.state = "answered";
     clearTimeout(call.timer);
     console.log(JSON.stringify({ event: "call_answered", id: call.id }));
   }
 
-  #left(call: Call, sid: string | null): void {
+  #left(call: Call, sid: string): void {
     if (sid === call.callerSid) this.#callerGone(call);
-    else if (sid === null || sid !== call.leg) return;
+    else if (sid !== call.leg) return;
     else if (call.state === "answered") this.#over(call, "ended");
     else this.#hangUp(call, "didn't connect");
   }
