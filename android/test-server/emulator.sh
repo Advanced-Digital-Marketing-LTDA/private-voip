@@ -85,11 +85,24 @@ grep -q '^OK (1 test)' <<< "$fresh" || failed "the test of a fresh install faile
 # Then a push to that phone while the app isn't running: Android has to start it.
 adb shell am start -W -n $APP/.MainActivity
 adb shell input keyevent KEYCODE_HOME
-timeout 30 bash -c "while adb shell pidof $APP; do adb shell am kill $APP; sleep 1; done" || failed "the app didn't stop"
+stop_app() { timeout 30 bash -c "while adb shell pidof $APP; do adb shell am kill $APP; sleep 1; done" || failed "the app didn't stop"; }
+stop_app
 curl -fsS -d '{"kind":"text"}' http://localhost:3101/push
 notified() { adb shell dumpsys notification --noredact | grep -q 'android.title=String (New text)'; }
 export -f notified
 timeout 60 bash -c 'until notified; do sleep 1; done' || failed "a push didn't wake the stopped app"
+
+# And a call, with the phone locked too: within 15 seconds it covers the screen.
+stop_app
+adb shell input keyevent KEYCODE_SLEEP
+curl -fsS -d '{"from":"+15551230001"}' http://localhost:3101/callIn
+rings() { adb shell dumpsys activity activities | grep -q "ResumedActivity.*$APP/.CallActivity"; }
+export APP
+export -f rings
+timeout 15 bash -c 'until rings; do sleep 0.5; done' || failed "a call didn't ring on the locked phone within 15 seconds"
+adb shell am force-stop $APP
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 adb uninstall $APP.test
 adb uninstall $APP
 

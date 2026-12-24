@@ -4,17 +4,30 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** All a push ever says: a text or a call came in. Who it's from is only in the sealed history. */
-enum class Arrival(private val kind: String) {
-    TEXT("text"),
-    CALL("call");
+/** All a push ever says. Who a text or a call is from, the app asks the server. */
+sealed interface Arrival {
+    data object Text : Arrival
+
+    /** A call rings; `id` is the server's random name for it. */
+    data class Call(val id: String) : Arrival
+
+    /** That call rings no more: it was answered elsewhere, or it ended. */
+    data class CallOver(val id: String) : Arrival
 
     companion object {
-        /** Throws for anything but {"kind":"text"} and {"kind":"call"}. */
+        /** Throws for anything but {"kind":"text"}, {"kind":"call","call":id} and {"kind":"call-over","call":id}. */
         fun parse(content: ByteArray): Arrival {
-            val kind = Json.parseToJsonElement(content.decodeToString()).jsonObject.getValue("kind").jsonPrimitive.content
-            return entries.single { it.kind == kind }
+            val push = Json.parseToJsonElement(content.decodeToString()).jsonObject
+            fun call() = push.getValue("call").jsonPrimitive.content.also { require(CALL_ID.matches(it)) { "not a call's id" } }
+            return when (val kind = push.getValue("kind").jsonPrimitive.content) {
+                "text" -> Text
+                "call" -> Call(call())
+                "call-over" -> CallOver(call())
+                else -> throw IllegalArgumentException("unknown kind $kind")
+            }
         }
+
+        private val CALL_ID = Regex("[A-Za-z0-9_-]{22}")
     }
 }
 
@@ -113,16 +126,21 @@ class Pushes(
     }
 }
 
-/** What this phone still needs before a push can reach it and show. */
-enum class Need { PERMISSION, ADDRESS, APP_BATTERY, NTFY_BATTERY }
+/** What this phone still needs before texts and calls can reach it and show. */
+enum class Need { PERMISSION, ADDRESS, APP_BATTERY, NTFY_BATTERY, FULL_SCREEN, MICROPHONE }
 
-/** `connected`: the ntfy app has answered this app. Unrestricted: Android lets it run in the background. */
+/**
+ * `connected`: the ntfy app has answered this app. Unrestricted: Android lets it run in the background.
+ * `fullScreen`: a call may cover the screen, even a locked one.
+ */
 data class PushFacts(
     val allowed: Boolean,
     val connected: Boolean,
     val status: PushStatus,
     val appUnrestricted: Boolean,
     val ntfyUnrestricted: Boolean,
+    val fullScreen: Boolean,
+    val microphone: Boolean,
 )
 
 fun missing(facts: PushFacts): List<Need> = buildList {
@@ -131,4 +149,6 @@ fun missing(facts: PushFacts): List<Need> = buildList {
     if (!facts.appUnrestricted) add(Need.APP_BATTERY)
     // Until it answers, there's no ntfy app to name.
     if (facts.connected && !facts.ntfyUnrestricted) add(Need.NTFY_BATTERY)
+    if (!facts.fullScreen) add(Need.FULL_SCREEN)
+    if (!facts.microphone) add(Need.MICROPHONE)
 }

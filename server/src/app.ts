@@ -14,6 +14,7 @@ import {
   type Session,
 } from "./auth.js";
 import { approve, DeviceError, hello, keyState, listDevices, prove, recover, reject, requireApprovedDevice, setUpAccount } from "./devices.js";
+import { CallBook, isRingSeconds, MAX_RING_SECONDS, MIN_RING_SECONDS, ringbackWav, ringSeconds, saveRingSeconds } from "./calls.js";
 import type { Config, TwilioConfig, VoiceConfig } from "./config.js";
 import { KEYS_SCRIPT } from "./keysClient.js";
 import { MESSAGES_SCRIPT } from "./messagesClient.js";
@@ -34,9 +35,12 @@ import {
   syncMessageMedia,
   type OutboundFile,
 } from "./texts.js";
-import { MESSAGE_SID, SendError, signatureProblem, type Fetch } from "./twilio.js";
-import { accessToken, CALL_SID, CLIENT_FROM, inboundTwiml, outboundTwiml } from "./voice.js";
+import { CALL_SID, endCall, MESSAGE_SID, SendError, signatureProblem, startCall, type Fetch } from "./twilio.js";
+import { accessToken, answerTwiml, browsersOf, callerTwiml, CLIENT_FROM, HANG_UP, outboundTwiml, waitTwiml } from "./voice.js";
 import { VOICE_SCRIPT } from "./voiceClient.js";
+
+/** The statuses Twilio gives a call that is over. */
+const CALL_ENDED = new Set(["completed", "busy", "no-answer", "failed", "canceled"]);
 
 export const SESSION_COOKIE = "__Host-session";
 export const FLOW_COOKIE = "__Host-auth-flow";
@@ -95,7 +99,7 @@ function cookie(name: string, value: string, maxAgeMs: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
 }
 
-function send(res: ServerResponse, status: number, type: string, body: string, extra: Record<string, string | string[]> = {}): void {
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer, extra: Record<string, string | string[]> = {}): void {
   res.writeHead(status, {
     "content-type": type,
     "cache-control": "no-store",
@@ -211,6 +215,24 @@ export function createApp(
     }
     return params;
   };
+
+  const origin = rp.appOrigin;
+  const ringback = ringbackWav();
+  const calls = new CallBook({
+    notify: (kind, call) => push.notify(kind, call),
+    ringBrowsers: (id, from, seconds) => startCall(twilio, { to: browsersOf(id, from), url: `${origin}/twilio/voice/answer?call=${id}`, seconds }, fetchFn),
+    end: (sid) => endCall(twilio, sid, fetchFn),
+  });
+
+  const callSid = (params: URLSearchParams): string => {
+    const sid = params.get("CallSid") ?? "";
+    if (!CALL_SID.test(sid)) throw new HttpError(400, "CallSid is missing or malformed");
+    return sid;
+  };
+
+  /** Puts the leg that asks through to the caller, if it's the first to answer. */
+  const answer = (res: ServerResponse, id: string, sid: string): void =>
+    send(res, 200, "text/xml", calls.join(id, sid) ? answerTwiml(id, origin) : HANG_UP);
 
   const signedIn = (res: ServerResponse, sessionToken: string): void => {
     json(res, 200, { ok: true }, {
@@ -545,7 +567,51 @@ export function createApp(
       },
     },
     {
-      // The TwiML App's Voice URL: a browser on an approved device is calling a number.
+      // What a phone that rings needs to know: who is calling, and whether it still rings.
+      method: "GET",
+      path: "/api/calls",
+      access: "session",
+      async handle({ req, res, session }) {
+        await requireApprovedDevice(db, session!);
+        const call = calls.view(new URL(req.url!, origin).searchParams.get("id") ?? "");
+        if (call === null) throw new HttpError(404, "The server knows no such call", "no_such_call");
+        json(res, 200, call);
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/calls/decline",
+      access: "session",
+      async handle({ res, session, body }) {
+        await requireApprovedDevice(db, session!);
+        if (!calls.decline(String((await body()).id))) throw new HttpError(409, "The call isn't ringing any more");
+        json(res, 200, { ok: true });
+      },
+    },
+    {
+      method: "GET",
+      path: "/api/ring-time",
+      access: "session",
+      async handle({ res, session }) {
+        await requireApprovedDevice(db, session!);
+        json(res, 200, { seconds: await ringSeconds(db) });
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/ring-time",
+      access: "session",
+      async handle({ res, session, body }) {
+        await requireApprovedDevice(db, session!);
+        const { seconds } = await body();
+        if (!isRingSeconds(seconds)) throw new HttpError(400, `The ring time must be ${MIN_RING_SECONDS} to ${MAX_RING_SECONDS} whole seconds`);
+        await saveRingSeconds(db, seconds);
+        json(res, 200, { ok: true });
+      },
+    },
+    {
+      // The TwiML App's Voice URL: an approved device is calling a number, or the phone is
+      // answering the call it names.
       method: "POST",
       path: "/twilio/voice/outbound",
       access: "twilio",
@@ -556,11 +622,12 @@ export function createApp(
           params.get("ApplicationSid") !== voice.config.twimlAppSid ||
           params.get("From") !== CLIENT_FROM
         ) {
-          console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not from this app's browsers" }));
+          console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not from this app" }));
           throw new HttpError(403, "not from this app");
         }
-        const sid = params.get("CallSid") ?? "";
-        if (!CALL_SID.test(sid)) throw new HttpError(400, "CallSid is missing or malformed");
+        const sid = callSid(params);
+        const call = params.get("call");
+        if (call !== null) return answer(res, call, sid);
         const to = params.get("To") ?? "";
         if (!E164.test(to) || to === twilio.phoneNumber) {
           console.error(JSON.stringify({ event: "twilio_call_refused", sid, reason: "not a number in E.164 form" }));
@@ -571,7 +638,7 @@ export function createApp(
       },
     },
     {
-      // The number's "A call comes in" webhook: ring every open app.
+      // The number's "A call comes in" webhook: ring every phone and open page.
       method: "POST",
       path: "/twilio/voice/inbound",
       access: "twilio",
@@ -581,13 +648,70 @@ export function createApp(
           console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not for this account and number" }));
           throw new HttpError(403, "not for this number");
         }
-        const sid = params.get("CallSid") ?? "";
-        if (!CALL_SID.test(sid)) throw new HttpError(400, "CallSid is missing or malformed");
+        const sid = callSid(params);
+        const seconds = await ringSeconds(db);
         console.log(JSON.stringify({ event: "twilio_call_inbound", sid }));
-        send(res, 200, "text/xml", inboundTwiml());
-        // After Twilio has its answer, as for texts.
-        void push.notify("call");
+        const id = calls.incoming(sid, params.get("From") || "Unknown number", seconds);
+        send(res, 200, "text/xml", id === null ? HANG_UP : callerTwiml(id, origin));
       },
+    },
+    {
+      // The number's status callback: the caller's call is over. The only word Twilio's docs
+      // promise of a caller who hangs up while still waiting.
+      method: "POST",
+      path: "/twilio/voice/status",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (params.get("AccountSid") !== twilio.accountSid) throw new HttpError(403, "not for this account");
+        const sid = callSid(params);
+        if (CALL_ENDED.has(params.get("CallStatus") ?? "")) calls.callerLeft(sid);
+        send(res, 204, "text/plain", "");
+      },
+    },
+    {
+      // A browser answered the call Twilio made to it.
+      method: "POST",
+      path: "/twilio/voice/answer",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (params.get("AccountSid") !== twilio.accountSid || params.get("From") !== twilio.phoneNumber || !(params.get("To") ?? "").startsWith(CLIENT_FROM)) {
+          console.error(JSON.stringify({ event: "twilio_call_refused", reason: "not this app's call to its browsers" }));
+          throw new HttpError(403, "not this app's call");
+        }
+        answer(res, new URL(req.url!, origin).searchParams.get("call") ?? "", callSid(params));
+      },
+    },
+    {
+      // Who came into or left a call's conference.
+      method: "POST",
+      path: "/twilio/voice/conference",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (params.get("AccountSid") !== twilio.accountSid) throw new HttpError(403, "not for this account");
+        calls.conference(params.get("FriendlyName") ?? "", params.get("StatusCallbackEvent") ?? "", params.get("CallSid"));
+        send(res, 204, "text/plain", "");
+      },
+    },
+    {
+      // What a waiting caller hears.
+      method: "POST",
+      path: "/twilio/voice/wait",
+      access: "twilio",
+      async handle({ req, res }) {
+        const params = await signedForm(req);
+        if (params.get("AccountSid") !== twilio.accountSid) throw new HttpError(403, "not for this account");
+        calls.waiting(callSid(params));
+        send(res, 200, "text/xml", waitTwiml(origin));
+      },
+    },
+    {
+      method: "GET",
+      path: "/twilio/voice/ringback.wav",
+      access: "public",
+      handle: async ({ res }) => send(res, 200, "audio/wav", ringback),
     },
   ];
 

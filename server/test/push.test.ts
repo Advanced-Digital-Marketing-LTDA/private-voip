@@ -422,7 +422,7 @@ test("a push reaches every browser and holds only its kind, never a sender, numb
   const service = fakePushService(() => 201);
   const push = pusher(pool, key, ORIGIN, NTFY, service.fetchFn);
   await push.notify("text");
-  await push.notify("call");
+  await push.notify("call", "call-1");
   assert.equal(service.sent.length, 4);
   for (const s of service.sent) {
     const b = browsers.get(s.url);
@@ -462,11 +462,14 @@ test("the phone's push goes to ntfy signed in as its server user, and ntfy keeps
   const service = fakePushService(() => 200);
   const push = pusher(pool, newVapidKey(), ORIGIN, NTFY, service.fetchFn);
   await push.notify("text");
-  await push.notify("call");
+  await push.notify("call", "call-1");
+  // Only a phone rings by push, so only a phone hears that a call is over.
+  await push.notify("call-over", "call-1");
+  assert.deepEqual([service.sent.at(-1)?.url, service.sent.at(-1)?.headers.ttl, service.sent.at(-1)?.headers.urgency], [PHONE, "30", "high"]);
   const toPhone = service.sent.filter((s) => s.url === PHONE);
   assert.deepEqual(
     toPhone.map((s) => [JSON.parse(decrypt(s.body, phone.ecdh, phone.auth).toString()), s.headers.cache]),
-    [[{ kind: "text" }, undefined], [{ kind: "call" }, "no"]],
+    [[{ kind: "text" }, undefined], [{ kind: "call", call: "call-1" }, "no"], [{ kind: "call-over", call: "call-1" }, "no"]],
   );
   for (const s of toPhone) assert.equal(s.headers.authorization, `Basic ${Buffer.from(`server:${NTFY.password}`).toString("base64")}`);
   // Only ntfy ever sees its password.

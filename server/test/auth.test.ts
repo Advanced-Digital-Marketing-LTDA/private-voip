@@ -112,20 +112,21 @@ const PUBLIC_ROUTES = [
   "GET /auth.js",
   "GET /sw.js",
   "GET /.well-known/assetlinks.json",
+  "GET /twilio/voice/ringback.wav",
   "POST /api/auth/register/options",
   "POST /api/auth/register/verify",
   "POST /api/auth/login/options",
   "POST /api/auth/login/verify",
 ];
 
-test("only the health check, the sign-in pages and steps, the service worker and the app's asset links are public", () => {
+test("only the health check, the sign-in pages and steps, the service worker, the app's asset links and the ringing sound are public", () => {
   const open = app.routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`);
   assert.deepEqual(open.sort(), [...PUBLIC_ROUTES].sort());
 });
 
 test("only the Twilio text and call webhooks are checked by Twilio signature instead of a session", () => {
   const twilio = app.routes.filter((r) => r.access === "twilio").map((r) => `${r.method} ${r.path}`);
-  assert.deepEqual(twilio, ["POST /twilio/sms", "POST /twilio/voice/outbound", "POST /twilio/voice/inbound"]);
+  assert.deepEqual(twilio, ["POST /twilio/sms", "POST /twilio/voice/outbound", "POST /twilio/voice/inbound", "POST /twilio/voice/status", "POST /twilio/voice/answer", "POST /twilio/voice/conference", "POST /twilio/voice/wait"]);
 });
 
 test("only the outbound media link is reached by a held random link instead of a session", () => {

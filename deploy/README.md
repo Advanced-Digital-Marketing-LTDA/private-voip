@@ -263,9 +263,11 @@ After the deploy, on each approved device or browser:
 
 ## Calls (PHONE-9)
 
-On an approved device, the home page shows **Calls**. Type a number with its country code and press **Call**: the call goes out from `TWILIO_PHONE_NUMBER`, which is the caller ID. A call to the number rings every approved device that has the app open, for 30 seconds; the first to press **Answer** takes it. If none answers, the call ends: there's no voicemail. Each call also sends the **Incoming call** notification, but a browser rings only while the app is open, so tapping the notification doesn't pick up a call that is already ringing.
+On an approved device, the home page shows **Calls**. Type a number with its country code and press **Call**: the call goes out from `TWILIO_PHONE_NUMBER`, which is the caller ID. A call to the number rings the phone app and every approved browser that has the page open, for the ring time set in the phone app; the first to press **Answer** takes it. **Decline** on any of them ends the call for the caller, and so does nobody answering: there's no voicemail. Each call also sends browsers the **Incoming call** notification, but a browser rings only while the page is open, so tapping the notification doesn't pick up a call that is already ringing.
 
-The browser gets a calling pass from `GET /api/voice/token`. The server signs the pass with a Standard API key; it lasts an hour and the page renews it. The app serves the Twilio Voice SDK itself, turns off the SDK's call-quality reporting to Twilio, and stores nothing about calls; Twilio keeps its own call logs. The SDK fetches its ring and keypad sounds from `sdk.twilio.com`. Twilio's requests to `POST /twilio/voice/outbound` and `POST /twilio/voice/inbound` are signed by the webhook rule for `https://APP_HOST/twilio/` from the texts setup; anything else gets 403.
+While it rings, the caller waits in a Twilio conference of their own and hears a ringing sound; whoever answers joins it. To Twilio and the caller's carrier the call is answered from the first ring, so they can charge for a call nobody takes.
+
+The browser gets a calling pass from `GET /api/voice/token`. The server signs the pass with a Standard API key; it lasts an hour and the page renews it. The app serves the Twilio Voice SDK itself, turns off the SDK's call-quality reporting to Twilio, and stores nothing about calls; Twilio keeps its own call logs. The SDK fetches its ring and keypad sounds from `sdk.twilio.com`. Twilio's requests under `https://APP_HOST/twilio/` are signed by the webhook rule from the texts setup; anything else gets 403, except the ringing sound, which holds nothing private.
 
 Before the deploy, as root on the server with the encrypted volume open:
 
@@ -345,7 +347,7 @@ Then open **Private phone** and press **Sign in with a passkey**. The first time
 
 ### Notifications on the phone
 
-The app server pushes to your own `ntfy` service, the ntfy app on the phone receives the push, and the app shows **New text** or **Incoming call** and nothing else. If the pushes stop without your doing, it shows **Notifications stopped**; open the app and its **Notifications** screen says why. The push is the same as for browsers: `{"kind":"text"}` or `{"kind":"call"}`, encrypted for the app, so neither ntfy nor the ntfy app can read it. `ntfy` keeps a text's push in memory for 24 hours for a phone that is offline, and doesn't keep a call's.
+The app server pushes to your own `ntfy` service, the ntfy app on the phone receives the push, and the app shows **New text** and nothing else, or rings for a call. If the pushes stop without your doing, it shows **Notifications stopped**; open the app and its **Settings** say why. A push says `{"kind":"text"}`, or names a call by a random id, never by its number. It's encrypted for the app, so neither ntfy nor the ntfy app can read it. `ntfy` keeps a text's push in memory for 24 hours for a phone that is offline, and doesn't keep a call's.
 
 Before the deploy, as root on the server with the encrypted volume open, save the password of ntfy's `server` user (the one `NTFY_SERVER_HASH` was made from). The app doesn't start without this file:
 
@@ -361,7 +363,28 @@ If you no longer have it, make a new one: `openssl rand -hex 32`, hash it with `
 After the deploy, on the phone:
 
 1. In the ntfy app's settings, set the default server to `https://NTFY_HOST`. The user `phone` must be saved there for that server; the unlock reminder already uses it.
-2. In **Private phone**, open **Notifications** and press **Turn on**. The screen names anything that still keeps notifications away, with a button to the setting that fixes it.
+2. In **Private phone**, open **Settings** and press **Turn on**. The screen names anything that still keeps notifications away, with a button to the setting that fixes it.
 3. Lock the phone and text the number: it shows **New text**. `select count(*) from app.push_subscriptions` counts one more row. If the password file doesn't match `NTFY_SERVER_HASH`, or the server can't reach `ntfy`, **Turn on** says so. If nothing shows, look for `push_refused` in the app's log, with the status `ntfy` answered.
 
 **Sign out** in the app also ends its pushes. If the ntfy app's default server changes, press **Turn on** again after removing this phone's subscription in the ntfy app.
+
+### Calls on the phone (PHONE-11)
+
+A call rings on the phone with the app closed and the screen locked. The push only wakes the app; the app asks the server for the caller's number and shows it, also on the locked screen. **New call** calls a number from `TWILIO_PHONE_NUMBER`.
+
+**Before the deploy**, in the Twilio Console. Without step 1 the server can't hang up, so a declined caller goes on hearing ringing:
+
+1. Settings → Account settings → API keys & auth tokens → `private-voip catch-up` → Permissions → **Voice** → **Calls**: tick **create** and **update**, leave everything already ticked as it is, and save.
+2. The number → Voice Configuration → **Call status changes** → `https://APP_HOST/twilio/voice/status`, HTTP POST. This tells the server when a waiting caller hangs up. The server answers it from the deploy on.
+
+**After the deploy**, build and install the app as above, then on the phone:
+
+1. Open **Private phone** → **Settings**. If the microphone or the full screen is missing, press its button and allow it.
+2. Set the ring time there, from 15 to 60 seconds.
+3. Lock the phone and call the number from another phone. It rings within 15 seconds and shows the number. Answer, and check that both sides hear each other, then **Mute** and **Speaker**.
+4. Call again and **Decline**: the caller's call ends. Call again and hang up while it rings: the phone stops ringing. Call again and let it ring: it stops at the ring time.
+5. Leave the phone locked and untouched for 30 minutes, then call: it still rings within 15 seconds.
+
+If the app crashes when you answer, turn on **Exploit protection compatibility mode** for it (Settings → Apps → Private phone): the Twilio SDK contains native code.
+
+In the server's log, `browser_ring_failed` and `hang_up_failed` give Twilio's status and error code: 401 or 403 means that step 1 is missing. A caller whose hang-up failed, or who was waiting while the server restarted, is hung up on again every 12 seconds (`caller_left_waiting`). `call_over` gives the reason a call ended. No line holds a number.

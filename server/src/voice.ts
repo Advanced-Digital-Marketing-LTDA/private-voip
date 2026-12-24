@@ -1,12 +1,12 @@
-// Browser calls with the Twilio Voice JavaScript SDK.
+// Calls with the Twilio Voice SDKs, in the browser and in the Android app.
 //
 // Access Tokens (Twilio "Access Tokens", the same layout as AccessToken in the twilio npm
 // package): a JWT signed with HS256 by a Standard API key's secret, with the header field
 // cty "twilio-fpa;v=1", iss the key's SID, sub the account SID, and a Voice grant. The
 // server signs it itself; making one never calls Twilio.
 //
-// Every approved device registers under one identity, so an incoming call rings all of
-// them and the first to answer takes it.
+// Every open page registers under one identity, so a call to it rings all of them. The
+// Android app makes its calls under the same identity, and rings by push (src/calls.ts).
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { TwilioConfig, VoiceConfig } from "./config.js";
@@ -15,9 +15,6 @@ export const CLIENT_IDENTITY = "phone";
 /** Twilio sends the browser's calls to the TwiML App's URL with this From. */
 export const CLIENT_FROM = `client:${CLIENT_IDENTITY}`;
 export const TOKEN_TTL_SECONDS = 60 * 60;
-/** How long an incoming call rings the browsers before it ends. */
-export const RING_SECONDS = 30;
-export const CALL_SID = /^CA[0-9a-f]{32}$/;
 
 const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -48,10 +45,29 @@ export function outboundTwiml(callerId: string, to: string): string {
   return twiml(`<Dial callerId="${xml(callerId)}" answerOnBridge="true"><Number>${xml(to)}</Number></Dial>`);
 }
 
-/** Rings every registered browser; the call ends if none answers in time. */
-export function inboundTwiml(): string {
-  return twiml(`<Dial answerOnBridge="true" timeout="${RING_SECONDS}"><Client><Identity>${CLIENT_IDENTITY}</Identity></Client></Dial>`);
+/** The conference of one call, which its caller and the device that answers share; either one leaving ends it. */
+function conferenceTwiml(id: string, origin: string, starts: boolean, wait: string): string {
+  return twiml(
+    `<Dial><Conference startConferenceOnEnter="${starts}" endConferenceOnExit="true" beep="false" record="do-not-record" maxParticipants="2"${wait}` +
+      ` statusCallback="${origin}/twilio/voice/conference" statusCallbackEvent="end join leave">${id}</Conference></Dial>`,
+  );
 }
+
+/** The caller waits, hearing ringing, until a device answers. */
+export const callerTwiml = (id: string, origin: string): string =>
+  conferenceTwiml(id, origin, false, ` waitUrl="${origin}/twilio/voice/wait" waitMethod="POST"`);
+
+/** The device that answered is put through to the caller. */
+export const answerTwiml = (id: string, origin: string): string => conferenceTwiml(id, origin, true, "");
+
+/** Twelve seconds of ringing, then Twilio asks again, so that a caller nobody will answer is noticed. */
+export const waitTwiml = (origin: string): string =>
+  twiml(`<Play loop="2">${origin}/twilio/voice/ringback.wav</Play><Redirect method="POST">${origin}/twilio/voice/wait</Redirect>`);
+
+export const HANG_UP = twiml("<Hangup/>");
+
+/** Whom Twilio calls to ring every open page, which gets the caller's number and the call's id with it. */
+export const browsersOf = (id: string, from: string): string => `${CLIENT_FROM}?${new URLSearchParams({ from, call: id }).toString()}`;
 
 /**
  * The SDK's browser bundle, served from this app so the page loads no outside code. The

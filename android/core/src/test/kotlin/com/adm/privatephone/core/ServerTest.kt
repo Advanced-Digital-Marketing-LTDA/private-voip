@@ -450,12 +450,21 @@ class InputTest {
     }
 
     @Test
-    fun `a push says a text or a call, and anything else is refused`() = property {
-        assertEquals(Arrival.TEXT, Arrival.parse("""{"kind":"text"}""".encodeToByteArray()))
-        assertEquals(Arrival.CALL, Arrival.parse("""{"kind":"call"}""".encodeToByteArray()))
+    fun `a push says a text, a call or that a call is over, and anything else is refused`() = property {
+        val id = "AbCdEf-_0123456789AbCd"
+        assertEquals(Arrival.Text, Arrival.parse(json("kind" to "text").toString().encodeToByteArray()))
+        assertEquals(Arrival.Call(id), Arrival.parse(json("kind" to "call", "call" to id).toString().encodeToByteArray()))
+        assertEquals(Arrival.CallOver(id), Arrival.parse(json("kind" to "call-over", "call" to id).toString().encodeToByteArray()))
+        for (kind in listOf("call", "call-over")) {
+            assertFails<Exception> { Arrival.parse(json("kind" to kind).toString().encodeToByteArray()) }
+            // The id goes into the server's address, so nothing but an id may pass for one.
+            for (bad in listOf("", id.drop(1), id + "A", id.drop(1) + "&", id.drop(1) + "/")) {
+                assertFails<Exception> { Arrival.parse(json("kind" to kind, "call" to bad).toString().encodeToByteArray()) }
+            }
+        }
         checkAll(100, Arb.string(0..20)) { kind ->
-            if (kind != "text" && kind != "call") {
-                assertFails<Exception> { Arrival.parse(json("kind" to kind).toString().encodeToByteArray()) }
+            if (kind !in setOf("text", "call", "call-over")) {
+                assertFails<Exception> { Arrival.parse(json("kind" to kind, "call" to id).toString().encodeToByteArray()) }
                 assertFails<Exception> { Arrival.parse(kind.encodeToByteArray()) }
             }
         }
