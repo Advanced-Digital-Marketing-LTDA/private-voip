@@ -317,7 +317,7 @@ test("whatever happens in whatever order, one leg at most gets the caller, and n
       assert.ok(admitted.size <= 1);
       assert.notEqual(book.view(id)?.ringing, true);
       assert.deepEqual(pushed.map(([kind]) => kind), ["call", "call-over"], "the phones are told once");
-      assert.ok(answered || callerLeft || ended.includes(CALLER), "the caller is left waiting");
+      assert.ok([answered, callerLeft, ended.includes(CALLER)].includes(true), "the caller is left waiting");
       assert.ok([...admitted, ...ended].includes(BROWSER), "the browsers are left ringing");
     }),
   );

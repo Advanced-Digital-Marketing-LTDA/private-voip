@@ -94,8 +94,17 @@ class CallsTest : EmulatorTest() {
     fun endAnyCall() {
         phone.mainExecutor.execute { phone.calls.live.value?.let { phone.calls.end(it.key) } }
         device.wakeUp()
+        if (keyguard.isDeviceLocked) unlock()
         if (keyguard.isDeviceSecure) device.executeShellCommand("locksettings clear --old $PIN")
+    }
+
+    /** Types the PIN, as a person does. Taking the PIN away first can leave Android asking for one that's gone. */
+    private fun unlock() {
+        waitUntilGone(By.pkg(context.packageName))
         device.executeShellCommand("wm dismiss-keyguard")
+        find(By.pkg("com.android.systemui").text("1"))
+        device.executeShellCommand("input text $PIN")
+        device.pressEnter()
         await("the phone unlocked") { !keyguard.isKeyguardLocked }
     }
 

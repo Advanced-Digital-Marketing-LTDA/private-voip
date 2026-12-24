@@ -107,8 +107,12 @@ export -f rings
 timeout 15 bash -c 'until rings; do sleep 0.5; done' || failed "a call didn't ring on the locked phone within 15 seconds"
 adb shell am force-stop $APP
 adb shell input keyevent KEYCODE_WAKEUP
-adb shell locksettings clear --old 1234
 adb shell wm dismiss-keyguard
+sleep 2 # until Android asks for the PIN
+adb shell input text 1234
+adb shell input keyevent KEYCODE_ENTER
+timeout 30 bash -c 'while locked; do sleep 0.5; done' || failed "the phone didn't unlock"
+adb shell locksettings clear --old 1234
 adb uninstall $APP.test
 adb uninstall $APP
 
