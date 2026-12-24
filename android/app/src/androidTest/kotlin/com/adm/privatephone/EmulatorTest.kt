@@ -14,6 +14,7 @@ import com.adm.privatephone.core.SessionStore
 import com.adm.privatephone.core.toBase64Url
 import com.adm.privatephone.testing.control
 import java.io.ByteArrayOutputStream
+import java.util.regex.Pattern
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -62,6 +63,10 @@ abstract class EmulatorTest {
     protected fun ready(text: String): BySelector = By.clickable(true).enabled(true).hasChild(By.text(text))
 
     protected fun press(text: String) = find(ready(text)).click()
+
+    /** Presses a button of a call's notification, which Android draws itself: it adds an icon and may write it in capitals. */
+    protected fun pressInNotification(label: String) =
+        find(By.pkg("com.android.systemui").desc(Pattern.compile(label, Pattern.CASE_INSENSITIVE)).clickable(true)).click()
 
     protected fun signedIn() {
         session.token = text("session", "token")

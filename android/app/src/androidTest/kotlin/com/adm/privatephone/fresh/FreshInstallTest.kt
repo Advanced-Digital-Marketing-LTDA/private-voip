@@ -37,7 +37,7 @@ class FreshInstallTest : EmulatorTest() {
         // A call can ring, but answering it says what's missing, and lets the caller go.
         control(CONTROL, "ringFor", JsonObject(mapOf("seconds" to JsonPrimitive("60"))))
         val caller = control(CONTROL, "callIn", JsonObject(mapOf("from" to JsonPrimitive(ALICE)))).jsonObject.getValue("caller")
-        find(By.text("Answer")).click()
+        pressInNotification("Answer")
         find(By.textStartsWith("Android doesn’t let this app use the microphone. Open Settings"))
         await("the caller's call to end", 15_000) { caller in control(CONTROL, "hungUp").jsonArray }
         press("Close")

@@ -12,7 +12,6 @@ import androidx.test.uiautomator.By
 import com.adm.privatephone.core.Stage
 import com.adm.privatephone.testing.control
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.regex.Pattern
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -142,7 +141,7 @@ class CallsTest : EmulatorTest() {
     @Test
     fun theSpeakerButtonMovesTheSoundEveryTime() {
         callIn()
-        find(By.text("Answer")).click()
+        pressInNotification("Answer")
         find(By.text("On a call"))
         assertFalse(phone.calls.onSpeaker.value)
         repeat(2) {
@@ -159,11 +158,11 @@ class CallsTest : EmulatorTest() {
         repeat(2) { n ->
             callIn()
             find(By.text(ALICE))
-            find(By.text("Answer")).click()
+            pressInNotification("Answer")
             find(By.text("On a call"))
             leave()
             device.openNotification()
-            find(By.text(Pattern.compile("hang up", Pattern.CASE_INSENSITIVE))).click()
+            pressInNotification("Hang up")
             await("the end of call $n", SOON_MS) { twilio.legs[n].hungUp }
             device.pressHome()
         }
@@ -186,7 +185,7 @@ class CallsTest : EmulatorTest() {
         callIn()
         find(By.text(ALICE))
         control(CONTROL, "hold", json("path" to "/api/calls/decline"))
-        find(By.text("Decline")).click()
+        pressInNotification("Decline")
         await("the ringing to stop") { phone.calls.live.value == null }
         await("the failure") { phone.calls.live.value?.stage == Stage.FAILED }
         device.openNotification()
@@ -280,7 +279,7 @@ class CallsTest : EmulatorTest() {
     @Test
     fun aDroppedConnectionShowsUntilItIsBack() {
         callIn()
-        find(By.text("Answer")).click()
+        pressInNotification("Answer")
         find(By.text("On a call"))
         val news = twilio.legs.single().news
         phone.mainExecutor.execute { news.trouble("The connection dropped") }
@@ -294,7 +293,7 @@ class CallsTest : EmulatorTest() {
     fun aSecondCallLeavesTheFirstOneAlone() {
         leave()
         callIn()
-        find(By.text("Answer")).click()
+        pressInNotification("Answer")
         find(By.text("On a call"))
         val (second) = callIn()
         // The second call's own end reaches the phone too, and then a text, which shows that both have.

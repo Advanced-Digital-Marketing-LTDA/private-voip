@@ -333,10 +333,11 @@ test("only an approved device sees or declines a call, or sets the ring time", a
 test("the ring time is 30 seconds until set, and keeps exactly the whole seconds from 15 to 60", async () => {
   const api = await deviceSession(true);
   assert.deepEqual(await api.get("/api/ring-time"), { seconds: 30 });
+  const allowed = new Set<unknown>(Array.from({ length: 46 }, (_, i) => 15 + i));
   let kept = 30;
   await fc.assert(
     fc.asyncProperty(fc.oneof(fc.integer({ min: 13, max: 62 }), fc.double(), fc.string(), fc.constant(null)), async (seconds) => {
-      if (Number.isInteger(seconds) && (seconds as number) >= 15 && (seconds as number) <= 60) {
+      if (allowed.has(seconds)) {
         await api.post("/api/ring-time", { seconds });
         kept = seconds as number;
       } else await rejectsWith(api.post("/api/ring-time", { seconds }), 400);

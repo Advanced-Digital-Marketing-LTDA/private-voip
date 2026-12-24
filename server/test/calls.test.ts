@@ -280,30 +280,38 @@ test("a finished call is forgotten after a while, so its caller's number isn't k
 });
 
 test("whatever happens in whatever order, one leg at most gets the caller, and nobody is left ringing", async () => {
-  const step = fc.oneof(
-    fc.record({ do: fc.constant("join" as const), sid: fc.constantFrom(PHONE, BROWSER) }),
-    fc.record({ do: fc.constantFrom("decline" as const, "conference-end" as const, "caller left" as const) }),
-    fc.record({ do: fc.constant("event" as const), event: fc.constantFrom("participant-join", "participant-leave"), sid: fc.constantFrom(CALLER, PHONE, BROWSER) }),
-    fc.record({ do: fc.constant("wait" as const), ms: fc.integer({ min: 0, max: RING_S * 1000 }) }),
-  );
+  const wait = fc.integer({ min: 0, max: RING_S * 1000 });
+  const news = fc.constantFrom("join" as const, "decline", "conference-end", "caller left", "participant-join", "participant-leave");
+  const step = fc.record({ after: fc.oneof(fc.constant(0), wait), news, sid: fc.constantFrom(CALLER, PHONE, BROWSER) } as const);
   await fc.assert(
     fc.asyncProperty(fc.array(step, { maxLength: 12 }), async (steps) => {
       const { book, id, ended, pushed } = await ringing();
+      const doing = {
+        join: (sid: string) => void (sid !== CALLER && book.join(id, sid) && admitted.add(sid)),
+        decline: () => void book.decline(id),
+        "conference-end": () => {
+          callerLeft = true;
+          book.conference(id, "conference-end", null);
+        },
+        "caller left": () => {
+          callerLeft = true;
+          book.callerLeft(CALLER);
+        },
+        "participant-join": (sid: string) => {
+          answered ||= admitted.has(sid);
+          book.conference(id, "participant-join", sid);
+        },
+        "participant-leave": (sid: string) => {
+          callerLeft ||= sid === CALLER;
+          book.conference(id, "participant-leave", sid);
+        },
+      };
       const admitted = new Set<string>();
       let callerLeft = false;
       let answered = false;
-      for (const s of steps) {
-        if (s.do === "join" && book.join(id, s.sid)) admitted.add(s.sid);
-        if (s.do === "decline") book.decline(id);
-        if (s.do === "conference-end") book.conference(id, s.do, null);
-        if (s.do === "caller left") book.callerLeft(CALLER);
-        if (s.do === "conference-end" || s.do === "caller left") callerLeft = true;
-        if (s.do === "event") {
-          if (s.sid === CALLER && s.event === "participant-leave") callerLeft = true;
-          if (admitted.has(s.sid) && s.event === "participant-join") answered = true;
-          book.conference(id, s.event, s.sid);
-        }
-        if (s.do === "wait") await vi.advanceTimersByTimeAsync(s.ms);
+      for (const { after, news, sid } of steps) {
+        await vi.advanceTimersByTimeAsync(after);
+        doing[news](sid);
       }
       await vi.advanceTimersByTimeAsync(RING_S * 1000 + JOIN_MS);
       assert.ok(admitted.size <= 1);

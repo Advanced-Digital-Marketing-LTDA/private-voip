@@ -191,24 +191,30 @@ class LineTest {
             for (step in steps) {
                 val before = current
                 val key = (before?.key ?: 0) - back
-                val news = back == 0 && before != null
-                when (step) {
-                    "ring", "place" -> {
-                        val free = before == null || before.stage == Stage.FAILED
-                        val got = if (step == "ring") line.ring("id") else line.place(ALICE)
-                        assertEquals(free, got != null)
-                        if (!free) assertEquals(before, current)
-                    }
-                    "answer" -> assertEquals(news && before?.stage == Stage.RINGING, line.answer(key))
-                    "connected" -> assertEquals(news && before?.stage == Stage.CONNECTING, line.connected(key))
-                    "end" -> assertEquals(before.takeIf { news }, line.end(key))
-                    "fail" -> assertEquals(before.takeIf { news }, line.fail(key, "why"))
-                    "over" -> assertEquals(before?.stage == Stage.RINGING, line.over("id"))
+                val applies = applies(step, before, news = back == 0 && before != null)
+                val applied = when (step) {
+                    "ring" -> line.ring("id") != null
+                    "place" -> line.place(ALICE) != null
+                    "answer" -> line.answer(key)
+                    "connected" -> line.connected(key)
+                    "end" -> line.end(key)?.also { assertEquals(before, it) } != null
+                    "fail" -> line.fail(key, "why")?.also { assertEquals(before, it) } != null
+                    else -> line.over("id")
                 }
-                if (!news && step in setOf("answer", "connected", "end", "fail")) assertEquals(before, current)
+                assertEquals(applies, applied)
+                if (!applies) assertEquals(before, current)
                 val waits = current?.let { it.id != null && it.stage in setOf(Stage.RINGING, Stage.CONNECTING) } ?: false
                 assertEquals(waits, current?.callerWaits ?: false)
             }
         }
+    }
+
+    /** Whether a step changes anything; `news` is whether it's about the call that is on. */
+    private fun applies(step: String, before: LiveCall?, news: Boolean): Boolean = when (step) {
+        "ring", "place" -> before == null || before.stage == Stage.FAILED
+        "answer" -> news && before?.stage == Stage.RINGING
+        "connected" -> news && before?.stage == Stage.CONNECTING
+        "over" -> before?.stage == Stage.RINGING
+        else -> news
     }
 }

@@ -41,13 +41,15 @@ let hungUp = [];
 let held = null;
 let waiting = [];
 const sid = () => `CA${randomBytes(16).toString("hex")}`;
-const twilio = async (url, init) => {
-  if (url.endsWith("/Calls.json") && init.method === "POST") return new Response(JSON.stringify({ sid: sid() }), { status: 201 });
+/** Twilio's Calls API: starting a call, or hanging up on one. */
+const twilioCalls = (url) => {
   const leg = /\/Calls\/(CA[0-9a-f]{32})\.json$/.exec(url)?.[1];
-  if (leg !== undefined && init.method === "POST") {
-    hungUp.push(leg);
-    return new Response("{}");
-  }
+  if (leg === undefined) return new Response(JSON.stringify({ sid: sid() }), { status: 201 });
+  hungUp.push(leg);
+  return new Response("{}");
+};
+const twilio = async (url, init) => {
+  if (/\/Calls(\/CA[0-9a-f]{32})?\.json$/.test(url) && init.method === "POST") return twilioCalls(url);
   if (!url.endsWith("/Messages.json") || init.method !== "POST") throw new Error(`unexpected Twilio call ${init.method} ${url}`);
   if (refuse !== null) return new Response(JSON.stringify(refuse), { status: refuse.status ?? 400 });
   const form = new URLSearchParams(init.body);

@@ -105,17 +105,22 @@ export class CallBook {
   conference(id: string, event: string, sid: string | null): void {
     const call = this.#byId.get(id);
     if (call === undefined || call.state === "over") return;
-    const left = event === "participant-leave";
-    if (event === "conference-end" || (left && sid === call.callerSid)) {
-      this.#callerGone(call);
-    } else if (sid !== null && sid === call.leg) {
-      if (event === "participant-join") {
-        call.state = "answered";
-        clearTimeout(call.timer);
-        console.log(JSON.stringify({ event: "call_answered", id }));
-      } else if (left && call.state === "answered") this.#over(call, "ended");
-      else if (left) this.#hangUp(call, "didn't connect");
-    }
+    if (event === "conference-end") this.#callerGone(call);
+    if (event === "participant-join" && sid !== null && sid === call.leg) this.#answered(call);
+    if (event === "participant-leave") this.#left(call, sid);
+  }
+
+  #answered(call: Call): void {
+    call.state = "answered";
+    clearTimeout(call.timer);
+    console.log(JSON.stringify({ event: "call_answered", id: call.id }));
+  }
+
+  #left(call: Call, sid: string | null): void {
+    if (sid === call.callerSid) this.#callerGone(call);
+    else if (sid === null || sid !== call.leg) return;
+    else if (call.state === "answered") this.#over(call, "ended");
+    else this.#hangUp(call, "didn't connect");
   }
 
   /** Twilio says the caller's own call is over. */

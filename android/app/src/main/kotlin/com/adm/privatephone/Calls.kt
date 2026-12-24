@@ -144,29 +144,32 @@ class Calls(private val phone: PhoneApp) {
             try {
                 val token = withContext(Dispatchers.IO) { phone.api.callToken() }
                 if (on(key)?.stage != Stage.CONNECTING) return@launch
-                leg = voice.connect(token, params, object : VoiceNews {
-                    override fun connected() {
-                        line.connected(key)
-                    }
-
-                    override fun trouble(problem: String?) {
-                        line.warn(key, problem)
-                    }
-
-                    override fun ended(problem: String?) {
-                        val call = on(key) ?: return
-                        // Nothing left to hang up.
-                        leg = null
-                        val turnedAway = call.id != null && call.stage == Stage.CONNECTING
-                        val why = problem ?: if (turnedAway) phone.getString(R.string.too_late) else null
-                        if (why == null) end(key) else fail(key, why)
-                    }
-                }).also { it.mute(isMuted.value) }
+                leg = voice.connect(token, params, News(key)).also { it.mute(isMuted.value) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 fail(key, explain(e))
             }
+        }
+    }
+
+    /** What Twilio says about this phone's leg of a call. */
+    private inner class News(private val key: Int) : VoiceNews {
+        override fun connected() {
+            line.connected(key)
+        }
+
+        override fun trouble(problem: String?) {
+            line.warn(key, problem)
+        }
+
+        override fun ended(problem: String?) {
+            val call = on(key) ?: return
+            // Nothing left to hang up.
+            leg = null
+            val turnedAway = call.id != null && call.stage == Stage.CONNECTING
+            val why = problem ?: if (turnedAway) phone.getString(R.string.too_late) else null
+            if (why == null) end(key) else fail(key, why)
         }
     }
 
@@ -223,21 +226,27 @@ class Calls(private val phone: PhoneApp) {
         ) {
             val sound = launch { followSpeaker(key, speakerWishes) }
             launch {
-                if (direction == CallAttributesCompat.DIRECTION_INCOMING) {
-                    live.first { on(key)?.stage != Stage.RINGING }
-                    if (on(key) != null && !answeredByTelecom) check(key, answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL))
-                } else {
-                    live.first { on(key)?.stage != Stage.CONNECTING }
-                    if (on(key) != null) check(key, setActive())
-                }
+                tellAnswered(key, direction) { answeredByTelecom }
                 live.first { on(key) == null }
                 sound.cancel()
-                if (!endedByTelecom) {
-                    val result = disconnect(DisconnectCause(DisconnectCause.LOCAL))
-                    if (result is CallControlResult.Error) Log.e("PrivatePhone", "Android didn't take the end of a call: error ${result.errorCode}")
-                }
+                if (!endedByTelecom) tellEnded()
             }
         }
+    }
+
+    /** Waits until the call is answered or over, and tells Android if it doesn't know. */
+    private suspend fun CallControlScope.tellAnswered(key: Int, direction: Int, known: () -> Boolean) {
+        val incoming = direction == CallAttributesCompat.DIRECTION_INCOMING
+        val before = if (incoming) Stage.RINGING else Stage.CONNECTING
+        live.first { on(key)?.stage != before }
+        if (on(key) == null || known()) return
+        val result = if (incoming) answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL) else setActive()
+        if (result is CallControlResult.Error) fail(key, phone.getString(R.string.telecom_refused, result.errorCode))
+    }
+
+    private suspend fun CallControlScope.tellEnded() {
+        val result = disconnect(DisconnectCause(DisconnectCause.LOCAL))
+        if (result is CallControlResult.Error) Log.e("PrivatePhone", "Android didn't take the end of a call: error ${result.errorCode}")
     }
 
     private suspend fun CallControlScope.followSpeaker(key: Int, wishes: ReceiveChannel<Boolean>) = coroutineScope {
@@ -253,9 +262,5 @@ class Calls(private val phone: PhoneApp) {
             val changed = wanted != null && requestEndpointChange(wanted) is CallControlResult.Success
             if (!changed) line.warn(key, phone.getString(R.string.sound_stays))
         }
-    }
-
-    private fun check(key: Int, result: CallControlResult) {
-        if (result is CallControlResult.Error) fail(key, phone.getString(R.string.telecom_refused, result.errorCode))
     }
 }
