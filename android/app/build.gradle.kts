@@ -36,8 +36,8 @@ android {
         // Android 14: the first whose own Credential Manager brings passkeys without Google Play services.
         minSdk = 34
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
         // The app's half of the link between it and the site; the site's half is /.well-known/assetlinks.json.
@@ -90,6 +90,9 @@ dependencies {
     implementation(libs.coroutines.android)
     // Pushes through the ntfy app, on any phone without Google Play services.
     implementation(libs.unifiedpush)
+    // Calls: Twilio carries the sound, and Telecom tells Android and headsets about the call. Neither needs Google Play services.
+    implementation(libs.twilio.voice)
+    implementation(libs.core.telecom)
     androidTestImplementation(testFixtures(project(":core")))
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.uiautomator)

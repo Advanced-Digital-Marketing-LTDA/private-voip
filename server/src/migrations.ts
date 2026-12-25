@@ -172,4 +172,16 @@ export const MIGRATIONS: readonly { readonly id: number; readonly name: string; 
       );
     `,
   },
+  {
+    id: 7,
+    name: "call settings",
+    sql: `
+      create table app.call_settings (
+        id           int primary key default 1 check (id = 1),
+        -- How long an incoming call rings before it ends.
+        ring_seconds int not null default 30 check (ring_seconds between 15 and 60)
+      );
+      insert into app.call_settings default values;
+    `,
+  },
 ];

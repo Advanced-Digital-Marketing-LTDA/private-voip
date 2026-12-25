@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 private const val ADDRESS = "http://localhost:3102/upAbCdEf012345?up=1"
+private const val CALL_ID = "AbCdEf-_0123456789AbCd"
 private val ON = PushStatus(on = true, problem = null)
 private val OFF = PushStatus(on = false, problem = null)
 
@@ -179,8 +180,8 @@ class PushTest {
     fun `a push says what arrived, and one that can't be read is refused`() {
         val pushes = pushes(Phone(signedIn = false), MemoryPushStore())
         val text = """{"kind":"text"}""".encodeToByteArray()
-        assertEquals(Arrival.TEXT, pushes.arrival(text, decrypted = true))
-        assertEquals(Arrival.CALL, pushes.arrival("""{"kind":"call"}""".encodeToByteArray(), decrypted = true))
+        assertEquals(Arrival.Text, pushes.arrival(text, decrypted = true))
+        assertEquals(Arrival.Call(CALL_ID), pushes.arrival("""{"kind":"call","call":"$CALL_ID"}""".encodeToByteArray(), decrypted = true))
         assertFails<PushException>("A push wasn't encrypted for this phone.") { pushes.arrival(text, decrypted = false) }
         for (content in listOf("""{"kind":"x"}""".encodeToByteArray(), ByteArray(3))) {
             val e = assertFails<Exception> { pushes.arrival(content, decrypted = true) }
@@ -215,7 +216,7 @@ class PushTest {
         val pushes = pushes(approvedPhone(), MemoryPushStore())
         val address = "http://localhost:3102/up${(1..12).map { ('a'..'z').random() }.joinToString("")}?up=1"
         pushes.address(address, p256dh, auth)
-        Harness.call("push", json("kind" to "call"))
+        Harness.call("push", json("kind" to "call", "call" to CALL_ID))
         assertEquals(emptyList<String>(), Harness.call("kept", json("endpoint" to address)).jsonArray.toList())
         Harness.call("push", json("kind" to "text"))
         assertEquals(1, Harness.call("kept", json("endpoint" to address)).jsonArray.size)
@@ -261,7 +262,7 @@ class PushTest {
     fun `the phone is ready exactly when nothing is missing, and each missing thing is named once`() = property {
         val facts = arbitrary {
             val yes = Arb.boolean()
-            PushFacts(yes.bind(), yes.bind(), PushStatus(yes.bind(), Arb.element("a problem").orNull().bind()), yes.bind(), yes.bind())
+            PushFacts(yes.bind(), yes.bind(), PushStatus(yes.bind(), Arb.element("a problem").orNull().bind()), yes.bind(), yes.bind(), yes.bind(), yes.bind())
         }
         checkAll(500, facts) { f ->
             val needs = missing(f)
@@ -269,6 +270,8 @@ class PushTest {
             assertEquals(f.connected && f.status.on, Need.ADDRESS !in needs)
             assertEquals(f.appUnrestricted, Need.APP_BATTERY !in needs)
             assertEquals(f.connected && !f.ntfyUnrestricted, Need.NTFY_BATTERY in needs)
+            assertEquals(f.fullScreen, Need.FULL_SCREEN !in needs)
+            assertEquals(f.microphone, Need.MICROPHONE !in needs)
             assertEquals(needs.distinct(), needs)
         }
     }

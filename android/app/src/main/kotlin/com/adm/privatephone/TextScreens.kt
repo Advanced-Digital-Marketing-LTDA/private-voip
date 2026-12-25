@@ -51,10 +51,13 @@ fun ConversationList(model: PhoneViewModel, history: Place.History) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { model.show(NEW) }) { Text(stringResource(R.string.new_text)) }
-                TextButton(onClick = model::refresh, enabled = !model.working) { Text(stringResource(R.string.refresh)) }
-                TextButton(onClick = { model.showNotifications(true) }) { Text(stringResource(R.string.notifications)) }
+                Button(onClick = { model.showNewCall(true) }) { Text(stringResource(R.string.new_call)) }
             }
-            if (model.missing.isNotEmpty()) Text(stringResource(R.string.notifications_missing))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = model::refresh, enabled = !model.working) { Text(stringResource(R.string.refresh)) }
+                TextButton(onClick = { model.showSettings(true) }) { Text(stringResource(R.string.settings)) }
+            }
+            if (model.missing.isNotEmpty()) Text(stringResource(R.string.something_missing))
             Status(model)
             if (history.conversations.isEmpty()) Text(stringResource(R.string.no_texts))
         }
@@ -66,6 +69,25 @@ fun ConversationList(model: PhoneViewModel, history: Place.History) {
             HorizontalDivider()
         }
         item { SignedInAs(model, history) }
+    }
+}
+
+@Composable
+fun NewCallScreen(model: PhoneViewModel) {
+    BackHandler { model.showNewCall(false) }
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        TextButton(onClick = { model.showNewCall(false) }) { Text(stringResource(R.string.back)) }
+        Text(stringResource(R.string.new_call), style = MaterialTheme.typography.headlineMedium)
+        OutlinedTextField(
+            value = model.dialed,
+            onValueChange = { model.dialed = it },
+            label = { Text(stringResource(R.string.number)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(onClick = model::call) { Text(stringResource(R.string.call)) }
+        Status(model)
     }
 }
 

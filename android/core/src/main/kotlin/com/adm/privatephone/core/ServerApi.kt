@@ -10,9 +10,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
 /** The server's answer when it refuses a request; the message and code are the server's own. */
@@ -48,6 +50,9 @@ class Proof(val deviceId: String, val sealedToken: ByteArray, val ticket: String
 class SealedText(val sid: String, val direction: String, val sealed: ByteArray, val arrivedAt: String)
 
 class SealedPage(val texts: List<SealedText>, val more: Boolean)
+
+/** Who is calling, and how long it still rings. */
+data class RingingCall(val from: String, val msLeft: Long)
 
 /** A picture to send. */
 class OutgoingFile(val contentType: String, val data: ByteArray)
@@ -177,6 +182,35 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
         post("/api/push/unsubscribe", JsonObject(emptyMap()))
     }
 
+    /** The call with that id, as the push named it; null if it doesn't ring any more. */
+    fun ringing(id: String): RingingCall? = try {
+        get("/api/calls?id=$id") { call ->
+            RingingCall(call.text("from"), call.getValue("msLeft").jsonPrimitive.long).takeIf { call.getValue("ringing").jsonPrimitive.boolean }
+        }
+    } catch (e: ApiException) {
+        if (e.code == NO_SUCH_CALL) null else throw e
+    }
+
+    /** Ends a call that isn't answered yet, for its caller and every other device. */
+    fun decline(id: String) {
+        try {
+            post("/api/calls/decline", buildJsonObject { put("id", id) })
+        } catch (e: ApiException) {
+            // The call was over already, which is what was asked for.
+            if (e.status != HttpURLConnection.HTTP_CONFLICT) throw e
+        }
+    }
+
+    /** What the Twilio SDK shows Twilio to make or take a call. */
+    fun callToken(): String = get("/api/voice/token") { it.text("token") }
+
+    /** How many seconds an incoming call rings, on every device. */
+    fun ringSeconds(): Int = get("/api/ring-time") { it.getValue("seconds").jsonPrimitive.int }
+
+    fun saveRingSeconds(seconds: Int) {
+        post("/api/ring-time", buildJsonObject { put("seconds", seconds) })
+    }
+
     private fun JsonObject.text(name: String): String {
         val value = getValue(name).jsonPrimitive
         require(value.isString) { "$name isn't text" }
@@ -251,6 +285,9 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
 
         /** The server's code for a file it doesn't have (GET /api/media in server/src/app.ts). */
         const val NOT_STORED_YET = "not_stored_yet"
+
+        /** The server's code for a call it doesn't know, or has forgotten since (GET /api/calls). */
+        const val NO_SUCH_CALL = "no_such_call"
 
         /** The server turns these requests down before it calls Twilio. */
         val REFUSED = 400..499

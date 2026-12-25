@@ -19,6 +19,7 @@ import { encryptPayload, pusher, vapidKeyFromPem } from "../../server/dist/src/p
 import { seal } from "../../server/dist/src/sealed.js";
 import { mediaAad, mediaPlaintext, messageAad, storeInbound } from "../../server/dist/src/texts.js";
 import { TWILIO, VOICE } from "../../server/dist/test/helpers/twilio.js";
+import { expectedSignature } from "../../server/dist/src/twilio.js";
 
 const pg = createRequire(new URL("../../server/package.json", import.meta.url))("pg");
 const [appPort, controlPort] = process.argv.slice(2).map(Number);
@@ -34,7 +35,21 @@ const K = context.PrivateVoipKeys;
 
 let sent = [];
 let refuse = null;
+/** The calls this server hung up on. */
+let hungUp = [];
+/** Requests for this path wait, unanswered, until they're released. */
+let held = null;
+let waiting = [];
+const sid = () => `CA${randomBytes(16).toString("hex")}`;
+/** Twilio's Calls API: starting a call, or hanging up on one. */
+const twilioCalls = (url) => {
+  const leg = /\/Calls\/(CA[0-9a-f]{32})\.json$/.exec(url)?.[1];
+  if (leg === undefined) return new Response(JSON.stringify({ sid: sid() }), { status: 201 });
+  hungUp.push(leg);
+  return new Response("{}");
+};
 const twilio = async (url, init) => {
+  if (/\/Calls(\/CA[0-9a-f]{32})?\.json$/.test(url) && init.method === "POST") return twilioCalls(url);
   if (!url.endsWith("/Messages.json") || init.method !== "POST") throw new Error(`unexpected Twilio call ${init.method} ${url}`);
   if (refuse !== null) return new Response(JSON.stringify(refuse), { status: refuse.status ?? 400 });
   const form = new URLSearchParams(init.body);
@@ -50,7 +65,10 @@ await migrate(process.env.TEST_OWNER_URL);
 await admin.query(`alter table app.push_subscriptions drop constraint push_subscriptions_endpoint_check,
   add constraint push_subscriptions_endpoint_check check (endpoint ~ '^(https://|http://localhost:)')`);
 const app = createApp(pool, config, TWILIO, twilio, mediaHost(), push, { config: VOICE, sdk: "" });
-const server = createServer((req, res) => app.handle(req, res)).listen(appPort, "127.0.0.1");
+const server = createServer((req, res) => {
+  if (req.url === held) waiting.push([req, res]);
+  else app.handle(req, res);
+}).listen(appPort, "127.0.0.1");
 
 /** A signed-in browser, as the web app's scripts see it. */
 async function browser() {
@@ -78,6 +96,24 @@ async function browser() {
   return { token, store, api: { get: (p) => call("GET", p), post: (p, b) => call("POST", p, b ?? {}) } };
 }
 
+/** Posts a webhook as Twilio does, signed with this app's key; answers with the TwiML. */
+async function webhook(path, fields) {
+  const params = new URLSearchParams({ AccountSid: TWILIO.accountSid, ...fields });
+  const res = await fetch(origin + path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "x-twilio-webhooks-signature-settings": `key=${TWILIO.webhookKeyId},algorithm=HMAC_SHA256`,
+      "x-twilio-signature": expectedSignature(TWILIO.webhookKeySecret, origin + path, params),
+    },
+    body: params,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${text}`);
+  return text;
+}
+const conferenceIn = (twiml) => /([\w-]{22})<\/Conference>/.exec(twiml)?.[1] ?? null;
+
 const basic = (user, password) => "Basic " + Buffer.from(`${user}:${password}`).toString("base64");
 
 async function postToNtfy(endpoint, body) {
@@ -91,8 +127,12 @@ const commands = {
   async reset() {
     await commands.start();
     await admin.query("truncate app.passkeys, app.sessions, app.account_key, app.devices, app.messages, app.used_login_challenges cascade");
+    await admin.query("update app.call_settings set ring_seconds = 30");
     sent = [];
     refuse = null;
+    hungUp = [];
+    held = null;
+    for (const [, res] of waiting.splice(0)) res.destroy();
     web = null;
   },
   /** Saves a passkey, as adding it in the web app does. */
@@ -153,9 +193,40 @@ const commands = {
   async accept() {
     refuse = null;
   },
-  /** Pushes "text" or "call" to every subscribed device, as the webhooks do. */
-  async push({ kind }) {
-    await push.notify(kind);
+  /** Pushes "text" to every subscribed device, or "call" with a call's id, as the webhooks do. */
+  async push({ kind, call }) {
+    await push.notify(kind, call);
+  },
+  /** Someone calls the number; answers with the call's id and the caller's leg. */
+  async callIn({ from }) {
+    const caller = sid();
+    const call = conferenceIn(await webhook("/twilio/voice/inbound", { To: TWILIO.phoneNumber, From: from, CallSid: caller }));
+    return { call, caller };
+  },
+  /** That caller hangs up. */
+  async callerGone({ caller }) {
+    await webhook("/twilio/voice/status", { CallSid: caller, CallStatus: "completed" });
+  },
+  /** What Twilio does when the app connects with these parameters; answers with the app's leg and where the server puts it. "silent" keeps Twilio's word that the leg joined from the server. */
+  async connect({ silent, ...params }) {
+    const leg = sid();
+    const twiml = await webhook("/twilio/voice/outbound", { ApplicationSid: VOICE.twimlAppSid, From: "client:phone", CallSid: leg, ...params });
+    const call = conferenceIn(twiml);
+    if (call !== null && silent === undefined) await webhook("/twilio/voice/conference", { FriendlyName: call, StatusCallbackEvent: "participant-join", CallSid: leg });
+    return { leg, call, number: /<Number>([^<]+)<\/Number>/.exec(twiml)?.[1] ?? null };
+  },
+  hungUp: async () => hungUp,
+  /** Sets how long calls ring. */
+  async ringFor({ seconds }) {
+    await admin.query("update app.call_settings set ring_seconds = $1", [seconds]);
+  },
+  /** Leaves the app's requests for a path waiting, as a stalled network does, until they're released. */
+  async hold({ path }) {
+    held = path;
+  },
+  async release() {
+    held = null;
+    for (const [req, res] of waiting.splice(0)) app.handle(req, res);
   },
   /** Pushes something that isn't encrypted to every subscribed device, as a server gone wrong could. */
   async pushUnreadable() {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { ACCOUNT_SID, ANDROID_CERT, enroll, FAKE_PUSH_SERVICE, newDevice, PHONE_NUMBER, signedPost, type Device } from "./app.js";
 
 // One account, used by every step in order: the first device sets up encryption, the
@@ -155,11 +155,90 @@ test("a device approved with the recovery key reads the history; a wrong key is 
   }
 });
 
-test("a signed incoming call is put through to the browsers' calling identity, and an unsigned one is refused", async ({ request }) => {
+/** Someone calls; the call's id, which only the conference they wait in shows. */
+async function callIn(request: Parameters<typeof signedPost>[0]): Promise<string> {
   const fields = { AccountSid: ACCOUNT_SID, To: PHONE_NUMBER, From: SENDER, CallSid: `CA${hex32()}` };
   expect((await request.post("/twilio/voice/inbound", { form: fields })).status()).toBe(403);
   const res = await signedPost(request, "/twilio/voice/inbound", fields);
   expect(res.status()).toBe(200);
   expect(res.headers()["content-type"]).toContain("text/xml");
-  expect(await res.text()).toMatch(/<Dial[^>]*><Client><Identity>phone<\/Identity><\/Client><\/Dial>/);
+  const id = /<Conference startConferenceOnEnter="false"[^>]*>([\w-]{22})<\/Conference>/.exec(await res.text())?.[1];
+  if (id === undefined) throw new Error("the caller doesn't wait in a conference");
+  return id;
+}
+
+test("a signed incoming call waits until a browser answers it, and a second browser is turned away", async ({ request }) => {
+  const id = await callIn(request);
+  const answer = () => signedPost(request, `/twilio/voice/answer?call=${id}`, { AccountSid: ACCOUNT_SID, From: PHONE_NUMBER, To: "client:phone", CallSid: `CA${hex32()}` });
+  expect((await (await first.page.request.get(`/api/calls?id=${id}`)).json()).ringing).toBe(true);
+  expect(await (await answer()).text()).toContain(`${id}</Conference>`);
+  expect(await (await answer()).text()).toContain("<Hangup/>");
+  expect((await (await first.page.request.get(`/api/calls?id=${id}`)).json()).ringing).toBe(false);
+});
+
+/** Stands in for Twilio's SDK, which can't reach Twilio here: window.ring() is a call that comes in with these parameters. */
+const FAKE_VOICE_SDK = `window.Twilio = { Device: class {
+  static isSupported = true;
+  on(name, heard) { (this.heard ??= {})[name] = heard; }
+  async register() {
+    window.ring = (params) => {
+      const heard = {};
+      this.heard.incoming({
+        customParameters: new Map(Object.entries(params)),
+        on: (name, f) => { heard[name] = f; },
+        isMuted: () => false,
+        accept: () => heard.accept(),
+        disconnect: () => heard.disconnect(),
+        reject: () => heard.reject(),
+      });
+    };
+    this.heard.registered();
+  }
+} };`;
+
+test("the page shows who is calling, and answers, hangs up and declines there", async ({ request }) => {
+  const { page } = first;
+  await page.route("**/voice-sdk.js", (route) => route.fulfill({ contentType: "text/javascript", body: FAKE_VOICE_SDK }));
+  await page.reload();
+  await expect(page.locator("#call-form")).toBeVisible();
+  await expect(page.locator("#call-status")).toContainText("Ready");
+  const ring = async () => {
+    const call = await callIn(request);
+    await page.evaluate((params) => (globalThis as unknown as { ring(p: object): void }).ring(params), { from: SENDER, call });
+    await expect(page.locator("#call-from")).toHaveText(SENDER);
+    return call;
+  };
+  const status = page.locator("#call-status");
+
+  await ring();
+  await page.locator("#call-answer").click();
+  await expect(status).toHaveText("On a call.");
+  await page.locator("#call-hangup").click();
+  await expect(status).toHaveText("Call ended.");
+
+  // The caller has gone by the time Decline is pressed: nothing to say.
+  const gone = await ring();
+  expect((await page.request.post("/api/calls/decline", { headers: { origin: new URL(page.url()).origin }, data: { id: gone } })).status()).toBe(200);
+  const answered = page.waitForResponse("**/api/calls/decline");
+  await page.locator("#call-decline").click();
+  expect((await answered).status()).toBe(409);
+  await expect(status).toHaveText("Call declined.");
+
+  for (const [name, fail] of [
+    ["(500)", (route: Route) => route.fulfill({ status: 500, json: {} })],
+    ["Failed to fetch", (route: Route) => route.abort()],
+  ] as const) {
+    await ring();
+    await page.route("**/api/calls/decline", fail);
+    await page.locator("#call-decline").click();
+    await expect(status).toContainText("Couldn't end the call for the caller");
+    await expect(status).toContainText(name);
+    await page.unroute("**/api/calls/decline");
+  }
+
+  const id = await ring();
+  await page.locator("#call-decline").click();
+  await expect.poll(async () => (await (await page.request.get(`/api/calls?id=${id}`)).json()).ringing).toBe(false);
+  await expect(page.locator("#call-form")).toBeVisible();
+  await page.unroute("**/voice-sdk.js");
 });

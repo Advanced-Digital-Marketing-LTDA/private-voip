@@ -1,7 +1,8 @@
 // Web Push to approved browsers and to the Android app, with nothing readable in it.
 //
-// A push carries only {"kind":"text"} or {"kind":"call"}: never a sender, a number or a
-// body. The browser's service worker (/sw.js) or the Android app shows "New text" or
+// A push carries only {"kind":"text"} or {"kind":"call"}, and to the Android app also a
+// call's random id and {"kind":"call-over"}: never a sender, a number or a body. The
+// browser's service worker (/sw.js) or the Android app shows "New text" or
 // "Incoming call" and the device opens the app to read the sealed history itself.
 //
 // Payloads are encrypted for the device as RFC 8291 says (aes128gcm, RFC 8188). The server
@@ -20,7 +21,8 @@ import {
 import type pg from "pg";
 import { isPublicKey } from "./sealed.js";
 
-export type PushKind = "text" | "call";
+/** "call-over" stops the ringing of a call that was answered elsewhere or has ended. */
+export type PushKind = "text" | "call" | "call-over";
 
 /** How the app reaches push services; the global fetch in production. */
 export type PushFetch = (
@@ -33,6 +35,7 @@ const DELIVERY: Readonly<Record<PushKind, { ttl: number; urgency: "normal" | "hi
   text: { ttl: 24 * 60 * 60, urgency: "normal" },
   // A ring that arrives after the call has ended is no use.
   call: { ttl: 30, urgency: "high" },
+  "call-over": { ttl: 30, urgency: "high" },
 };
 
 export const AUTH_SECRET_BYTES = 16;
@@ -190,8 +193,8 @@ export interface Pusher {
   readonly publicKey: string;
   /** Throws a ReachError if this server can't push to that address now, as far as it can tell without a push. */
   checkReach(endpoint: string): Promise<void>;
-  /** Pushes to every subscribed device. Never throws: failures are logged. */
-  notify(kind: PushKind): Promise<void>;
+  /** Pushes to every subscribed device; "call-over" only to phones, since browsers don't ring by push. Never throws: failures are logged. */
+  notify(kind: PushKind, call?: string): Promise<void>;
 }
 
 /** Why this server can't push to a phone, said to the person who holds it. */
@@ -207,7 +210,7 @@ export interface Ntfy {
 export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, fetchFn: PushFetch, now: () => Date = () => new Date()): Pusher {
   const ntfyAuthorization = "Basic " + Buffer.from(`server:${ntfy.password}`).toString("base64");
 
-  async function sendOne(sub: Subscription, kind: PushKind): Promise<void> {
+  async function sendOne(sub: Subscription, kind: PushKind, call?: string): Promise<void> {
     const { ttl, urgency } = DELIVERY[kind];
     const toNtfy = isNtfyEndpoint(sub.endpoint, ntfy.origin);
     const res = await fetchFn(sub.endpoint, {
@@ -221,9 +224,9 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
         // A newer push of the same kind replaces one the browser hasn't received yet.
         topic: kind,
         // ntfy keeps every message equally long, whatever its TTL, so it isn't to keep a call at all.
-        ...(toNtfy && kind === "call" ? { cache: "no" } : {}),
+        ...(toNtfy && kind !== "text" ? { cache: "no" } : {}),
       },
-      body: new Uint8Array(encryptPayload(Buffer.from(JSON.stringify({ kind })), sub.p256dh, sub.auth)),
+      body: new Uint8Array(encryptPayload(Buffer.from(JSON.stringify({ kind, ...(toNtfy ? { call } : {}) })), sub.p256dh, sub.auth)),
       redirect: "error",
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
@@ -257,12 +260,13 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
       }
       if (!res.ok) throw new ReachError(`ntfy answered this server with an error (${res.status}).`);
     },
-    async notify(kind) {
+    async notify(kind, call) {
       try {
         const rows = await db.query<{ endpoint: string; p256dh: Buffer; auth: Buffer }>(
           "select endpoint, p256dh, auth from app.push_subscriptions",
         );
-        const results = await Promise.allSettled(rows.rows.map((sub) => sendOne(sub, kind)));
+        const subs = kind === "call-over" ? rows.rows.filter((sub) => isNtfyEndpoint(sub.endpoint, ntfy.origin)) : rows.rows;
+        const results = await Promise.allSettled(subs.map((sub) => sendOne(sub, kind, call)));
         let failed = 0;
         for (const r of results) {
           if (r.status === "rejected") {
@@ -270,7 +274,7 @@ export function pusher(db: pg.Pool, key: VapidKey, subject: string, ntfy: Ntfy, 
             console.error(JSON.stringify({ event: "push_failed", kind, message: r.reason instanceof Error ? r.reason.message : String(r.reason) }));
           }
         }
-        console.log(JSON.stringify({ event: "push_done", kind, devices: rows.rows.length, failed }));
+        console.log(JSON.stringify({ event: "push_done", kind, devices: subs.length, failed }));
       } catch (err) {
         console.error(JSON.stringify({ event: "push_failed", kind, message: err instanceof Error ? err.message : String(err) }));
       }

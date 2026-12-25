@@ -44,17 +44,9 @@ class MainActivity : ComponentActivity() {
         setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { phone.arrivals.collect { model.arrived() } }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { phone.textArrivals.collect { model.arrived() } }
         }
-        setContent {
-            val context = LocalContext.current
-            val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            MaterialTheme(colorScheme = colors) {
-                Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.safeDrawingPadding()) { Phone(model, this@MainActivity) }
-                }
-            }
-        }
+        setContent { AppTheme { Phone(model, this@MainActivity) } }
     }
 
     /** Texts may have come in, or the web app may have approved this phone, while it was away. */
@@ -72,6 +64,17 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+fun AppTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    MaterialTheme(colorScheme = colors) {
+        Surface(Modifier.fillMaxSize()) {
+            Box(Modifier.safeDrawingPadding()) { content() }
+        }
+    }
+}
+
+@Composable
 private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
     // Registered on every screen: if Android stops the app while a choice is open, the answer
     // comes back here at once, and not to whichever conversation is opened next.
@@ -81,7 +84,8 @@ private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
     val open = model.open
     when {
         place !is Place.History -> AccountScreen(model, place, onSignIn = { model.signIn(activity) })
-        model.notificationsOpen -> NotificationsScreen(model, onTurnOn = { model.turnOnNotifications(activity) })
+        model.settingsOpen -> SettingsScreen(model, onTurnOn = { model.turnOnNotifications(activity) })
+        model.dialing -> NewCallScreen(model)
         open == null -> ConversationList(model, place)
         else -> ConversationScreen(
             model,

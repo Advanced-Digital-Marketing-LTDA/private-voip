@@ -91,7 +91,7 @@ export const VOICE_SCRIPT = String.raw`"use strict";
         return;
       }
       follow(c);
-      const from = c.parameters.From ?? "an unknown number";
+      const from = c.customParameters.get("from");
       $("call-from").textContent = from;
       show("ringing");
       say("Incoming call from " + from + ".");
@@ -124,7 +124,19 @@ export const VOICE_SCRIPT = String.raw`"use strict";
     $("call-hangup").focus();
     call?.accept();
   });
-  $("call-decline").addEventListener("click", () => call?.reject());
+  // Ends the call for the caller too, not only this page's ringing.
+  $("call-decline").addEventListener("click", async () => {
+    const id = call.customParameters.get("call");
+    call.reject();
+    const res = await fetch("/api/calls/decline", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id }),
+      credentials: "same-origin",
+    }).catch((err) => { say("Couldn't end the call for the caller: " + err.message); });
+    // 409: the caller has already gone.
+    if (res && !res.ok && res.status !== 409) say("Couldn't end the call for the caller (" + res.status + ").");
+  });
   $("call-hangup").addEventListener("click", () => {
     if (call === null) hangUpOnConnect = true;
     else call.disconnect();

@@ -39,10 +39,12 @@ class PhoneApp : Application() {
     val pushes by lazy { Pushes(api, savedPushes, BuildConfig.APP_ORIGIN, notices::stopped) }
     val notices by lazy { Notices(this) }
 
-    private val newArrivals = MutableSharedFlow<Arrival>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val calls by lazy { Calls(this) }
 
-    /** What comes in while the app is on screen, so that it can show it. */
-    val arrivals: SharedFlow<Arrival> = newArrivals.asSharedFlow()
+    private val newTexts = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Texts that come in while the app is on screen, so that it can show them. */
+    val textArrivals: SharedFlow<Unit> = newTexts.asSharedFlow()
 
     // One at a time and in order, so an older address can't reach the server after a newer one or a sign-out.
     private val oneAtATime = Dispatchers.IO.limitedParallelism(1)
@@ -62,9 +64,14 @@ class PhoneApp : Application() {
         }
     }
 
-    fun arrived(arrival: Arrival) {
-        notices.show(arrival)
-        newArrivals.tryEmit(arrival)
+    fun arrived(arrival: Arrival) = when (arrival) {
+        Arrival.Text -> {
+            notices.text()
+            newTexts.tryEmit(Unit)
+            Unit
+        }
+        is Arrival.Call -> calls.ring(arrival.id)
+        is Arrival.CallOver -> calls.over(arrival.id)
     }
 
     fun pushFacts(): PushFacts {
@@ -76,6 +83,8 @@ class PhoneApp : Application() {
             status = pushStatus.value,
             appUnrestricted = power.isIgnoringBatteryOptimizations(packageName),
             ntfyUnrestricted = ntfy != null && power.isIgnoringBatteryOptimizations(ntfy),
+            fullScreen = notices.fullScreen,
+            microphone = calls.microphoneAllowed,
         )
     }
 }

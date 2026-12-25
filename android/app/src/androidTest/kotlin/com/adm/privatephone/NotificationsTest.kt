@@ -24,48 +24,20 @@ import org.unifiedpush.android.connector.UnifiedPush
  */
 class NotificationsTest : EmulatorTest() {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val notWorking = By.textStartsWith("Notifications aren’t working yet")
-    private val on = By.textStartsWith("Notifications are on")
+    private val notWorking = By.textStartsWith("This phone isn’t ready")
     private val appRestricted = By.textStartsWith("Android may stop this app")
     private val ntfyRestricted = By.textStartsWith("Android may stop the ntfy app")
 
     @Before
     fun allowEverything() {
-        allowNotifications()
-        unrestricted(context.packageName, true)
-        unrestricted(NTFY_APP, true)
-        ntfyApp("--ez offline false --ez installed true")
+        allowAll()
         manager.cancelAll()
-    }
-
-    /** Tells the stand-in for the ntfy app how to behave; DistributorService lists what it understands. */
-    private fun ntfyApp(extras: String) {
-        device.executeShellCommand("am start-foreground-service -n $NTFY_APP/.DistributorService $extras")
-    }
-
-    private fun turnOn() {
-        press("Notifications")
-        press("Turn on")
-        find(on)
-    }
-
-    private fun leave() {
-        device.pressHome()
-        waitUntilGone(By.pkg(context.packageName))
     }
 
     private fun push(kind: String) = control(CONTROL, "push", buildJsonObject { put("kind", kind) })
 
     private fun awaitSubscriptions(count: Int) = await("$count subscriptions") {
         control(CONTROL, "subscriptions").jsonArray.size == count
-    }
-
-    private fun await(what: String, reached: () -> Boolean) {
-        val end = SystemClock.uptimeMillis() + 30_000
-        while (!reached()) {
-            check(SystemClock.uptimeMillis() < end) { "never saw $what" }
-            SystemClock.sleep(100)
-        }
     }
 
     /** This app's notifications, without the summary Android adds when it groups them. */
@@ -95,16 +67,6 @@ class NotificationsTest : EmulatorTest() {
         device.openNotification()
         find(By.text("New text")).click()
         find(By.textContains("Are you up?"))
-    }
-
-    @Test
-    fun aCallNotifiesWithNothingElseForAsLongAsItRings() {
-        approved()
-        turnOn()
-        leave()
-        push("call")
-        assertEquals(listOf("Incoming call"), notifications(1))
-        assertEquals(30_000, shown().single().timeoutAfter)
     }
 
     @Test
@@ -170,7 +132,7 @@ class NotificationsTest : EmulatorTest() {
     @Test
     fun anAddressThatCouldNotReachTheServerIsGivenAgainWhenItCan() {
         approved()
-        press("Notifications")
+        press("Settings")
         find(ready("Turn on"))
         control(CONTROL, "stop")
         press("Turn on")
@@ -184,7 +146,7 @@ class NotificationsTest : EmulatorTest() {
     @Test
     fun whenTheNtfyAppRefusesOrIsMissingTheScreenSaysSo() {
         approved()
-        press("Notifications")
+        press("Settings")
         ntfyApp("--ez offline true")
         press("Turn on")
         find(By.textStartsWith("The ntfy app has no network connection"))
@@ -247,8 +209,9 @@ class NotificationsTest : EmulatorTest() {
         assertFalse(device.wait(Until.gone(unreadable), 5_000))
         press("Turn on")
         find(on)
-        push("call")
-        assertEquals(listOf("Incoming call"), notifications(1))
+        leave()
+        push("text")
+        assertEquals(listOf("New text"), notifications(1))
     }
 
     @Test

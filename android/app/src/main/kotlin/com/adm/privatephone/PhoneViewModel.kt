@@ -20,6 +20,7 @@ import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.adm.privatephone.core.ApiException
+import com.adm.privatephone.core.InputException
 import com.adm.privatephone.core.MediaFile
 import com.adm.privatephone.core.Need
 import com.adm.privatephone.core.OutgoingFile
@@ -30,6 +31,7 @@ import com.adm.privatephone.core.normalizeNumber
 import com.adm.privatephone.core.passkeyProblem
 import com.adm.privatephone.core.problemText
 import com.adm.privatephone.core.readPicture
+import com.adm.privatephone.core.ringSeconds
 import com.adm.privatephone.core.shownSize
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
@@ -94,8 +96,8 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     var working by mutableStateOf(false)
         private set
 
-    /** Whether the notifications screen is open. */
-    var notificationsOpen by mutableStateOf(false)
+    /** Whether the settings are open. */
+    var settingsOpen by mutableStateOf(false)
         private set
 
     /** What this phone still needs before notifications work. */
@@ -105,6 +107,16 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     /** What went wrong with notifications, if anything did. */
     var pushProblem by mutableStateOf<String?>(null)
         private set
+
+    /** Whether the screen for a new call is open, and the number typed there. */
+    var dialing by mutableStateOf(false)
+        private set
+    var dialed by mutableStateOf("")
+
+    /** How many seconds a call rings, as the server has it (null until it said so) and as typed. */
+    var ringSeconds by mutableStateOf<Int?>(null)
+        private set
+    var typedRingSeconds by mutableStateOf("")
 
     init {
         viewModelScope.launch { phone.pushStatus.collect { check() } }
@@ -125,9 +137,36 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         problem = null
     }
 
-    fun showNotifications(open: Boolean) {
-        notificationsOpen = open
+    fun showSettings(open: Boolean) {
+        settingsOpen = open
         problem = null
+        if (open) act { ringTimeIs(io { api.ringSeconds() }) }
+    }
+
+    fun saveRingTime() = step {
+        problem = null
+        val seconds = ringSeconds(typedRingSeconds)
+        io { api.saveRingSeconds(seconds) }
+        ringTimeIs(seconds)
+    }
+
+    private fun ringTimeIs(seconds: Int) {
+        ringSeconds = seconds
+        typedRingSeconds = seconds.toString()
+    }
+
+    fun showNewCall(open: Boolean) {
+        dialing = open
+        problem = null
+    }
+
+    /** Calls the typed number. The call has a screen of its own, which also says what goes wrong with it. */
+    fun call() = act {
+        problem = null
+        if (!phone.calls.place(normalizeNumber(dialed))) throw InputException("There’s a call on already.")
+        phone.startActivity(CallActivity.open(phone))
+        showNewCall(false)
+        dialed = ""
     }
 
     /** Looks again at what notifications need: Android's settings can change while the app is away. */
@@ -309,7 +348,8 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     private fun signedOut(ended: Boolean) {
         place = Place.SignedOut(ended)
         open = null
-        notificationsOpen = false
+        settingsOpen = false
+        dialing = false
         picking = null
         saving = null
     }
