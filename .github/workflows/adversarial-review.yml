@@ -13,9 +13,9 @@ concurrency:
 
 jobs:
   adversarial-review:
-    # Langlo main, merge of PR 201; tools-ref must be the same commit
-    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@a0929d74bb7c7d69a24a635ff150f1969705395f
+    # Langlo PR 204; tools-ref must be the same commit
+    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@d8eb7d30af784594b5c5e800d99dc9c8d608bba8
     with:
-      tools-ref: a0929d74bb7c7d69a24a635ff150f1969705395f
+      tools-ref: d8eb7d30af784594b5c5e800d99dc9c8d608bba8
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
