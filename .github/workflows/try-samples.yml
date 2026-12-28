@@ -1,26 +1,19 @@
-name: Nightly mutation tests
-
-# A random half of all the code, new each night. Weak spots go to one issue.
+name: Try samples
 on:
-  schedule:
-    - cron: '17 8 * * *'
-  workflow_dispatch:
-
+  push:
+    branches: [try/samples]
 permissions:
   contents: read
-  issues: write
-
-concurrency:
-  group: nightly-mutation
-
 jobs:
-  server:
+
+  checks-mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: "26"
@@ -57,24 +50,30 @@ jobs:
         working-directory: server
       - run: npx --no-install tsc -p tsconfig.json
         working-directory: server
-      - name: Mutation test a random half of all the code
+      - name: Mutation test a random sample of the changed lines
         uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@7827c33b0eef32c90936c2f3016158f06fb3897f
         with:
-          mode: nightly
+          base: c3371ac48cdec71024faafcc2c865949ad70c621
+          working-directory: server
+      - name: Fail new and changed tests that detect nothing
+        if: ${{ !cancelled() }}
+        uses: Advanced-Digital-Marketing-LTDA/workflows/verify-tests@7827c33b0eef32c90936c2f3016158f06fb3897f
+        with:
+          base: c3371ac48cdec71024faafcc2c865949ad70c621
+          tests: 'test/**/*.test.ts'
           working-directory: server
 
-  android:
-    needs: server
-    if: ${{ !cancelled() }}
+
+  android-mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
-      # Made up: no app is built here.
       ORG_GRADLE_PROJECT_appOrigin: https://phone.example.com
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: "26"
@@ -94,10 +93,12 @@ jobs:
           # Made up: these tests install no app.
           ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
         run: NTFY_PHONE_PASSWORD=$(openssl rand -hex 16) android/test-server/start.sh
-      - name: Mutation test a random half of all the code
+      - run: ./gradlew --no-daemon :core:testClasses
+        working-directory: android
+      - name: Mutation test the changed lines
         uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@7827c33b0eef32c90936c2f3016158f06fb3897f
         with:
-          mode: nightly
+          base: c3371ac48cdec71024faafcc2c865949ad70c621
           tool: pitest
           package: ":core"
           goal: "80"
@@ -105,3 +106,4 @@ jobs:
         env:
           APP_URL: http://localhost:3100
           CONTROL_URL: http://localhost:3101
+
