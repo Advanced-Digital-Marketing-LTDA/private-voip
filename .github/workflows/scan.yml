@@ -2,7 +2,8 @@ name: scan
 
 # No path filter: a secret in any file, docs included, must stop the pull request.
 on:
-  pull_request:
+  # pull-request.yml calls it.
+  workflow_call:
   push:
     branches: [main]
 

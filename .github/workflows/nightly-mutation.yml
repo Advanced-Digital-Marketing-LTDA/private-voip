@@ -1,0 +1,112 @@
+name: Nightly mutation tests
+
+# A random half of all the code, new each night. Weak spots go to one issue.
+on:
+  schedule:
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-mutation
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Make throwaway passwords for this run
+        run: |
+          for name in ADMIN_PW APP_PW OWNER_PW; do
+            pw=$(openssl rand -hex 16)
+            echo "$name=$pw" >> "$GITHUB_ENV"
+          done
+
+      - name: Start Postgres with the real init script, and a second one that trusts every login
+        run: |
+          docker build -t voip-postgres deploy/postgres
+          docker run -d --name pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_PASSWORD="$ADMIN_PW" -e POSTGRES_DB=voip \
+            -e VOIP_OWNER_PASSWORD="$OWNER_PW" -e VOIP_APP_PASSWORD="$APP_PW" voip-postgres
+          docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
+          for c in pg pgtrust; do
+            timeout 90 sh -c "until docker exec $c pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+          done
+
+      - name: Set the test database addresses
+        run: |
+          echo "TEST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_APP_URL=postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_OWNER_URL=postgres://voip_owner:$OWNER_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_TRUST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55433/postgres" >> "$GITHUB_ENV"
+
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: server
+      - run: npx --no-install tsc -p tsconfig.json
+        working-directory: server
+      - name: Mutation test a random half of all the code
+        uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@b7c51ce179d3837abbc9ed3c3a5ab05f1aacd549
+        with:
+          mode: nightly
+          working-directory: server
+
+  android:
+    needs: server
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Made up: no app is built here.
+      ORG_GRADLE_PROJECT_appOrigin: https://phone.example.com
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          # A read-only cache never fills on pull requests, and downloading everything
+          # each run hits Maven Central's rate limit (429).
+          cache-read-only: false
+      - name: Start the real server, Postgres and ntfy
+        env:
+          # Made up: these tests install no app.
+          ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
+        run: NTFY_PHONE_PASSWORD=$(openssl rand -hex 16) android/test-server/start.sh
+      - name: Mutation test a random half of all the code
+        uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@b7c51ce179d3837abbc9ed3c3a5ab05f1aacd549
+        with:
+          mode: nightly
+          tool: pitest
+          package: ":core"
+          goal: "80"
+          working-directory: android
+        env:
+          APP_URL: http://localhost:3100
+          CONTROL_URL: http://localhost:3101
