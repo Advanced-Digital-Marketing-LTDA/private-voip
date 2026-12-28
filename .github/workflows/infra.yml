@@ -1,8 +1,7 @@
 name: infra
 
 on:
-  pull_request:
-    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+  # pull-request.yml and deploy.yml call it.
   workflow_call:
 
 permissions:

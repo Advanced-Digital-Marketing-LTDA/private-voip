@@ -1,0 +1,66 @@
+name: Pull request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push ends the older run.
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Which tests the change needs.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.diff.outputs.checks }}
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          # The merge of the pull request, and the commits it merges.
+          fetch-depth: 2
+      - id: diff
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          # As in the push triggers of checks.yml and infra.yml, and of android.yml.
+          if grep -vE '^spike/|^\.github/workflows/spike\.yml$|\.md$' "$RUNNER_TEMP/files" > "$RUNNER_TEMP/code"; then checks=true; else checks=false; fi
+          if grep -qE '^(android|server|deploy/postgres)/|^\.github/workflows/(android|pull-request)\.yml$' "$RUNNER_TEMP/code"; then android=true; else android=false; fi
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+
+  scan:
+    uses: ./.github/workflows/scan.yml
+
+  checks:
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    uses: ./.github/workflows/checks.yml
+
+  infra:
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    uses: ./.github/workflows/infra.yml
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    uses: ./.github/workflows/android.yml
+
+  # Last, because it takes the longest.
+  adversarial-review:
+    needs: [scan, checks, infra, android]
+    if: ${{ !failure() && !cancelled() && github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+    # Langlo PR 204; tools-ref must be the same commit
+    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@d8eb7d30af784594b5c5e800d99dc9c8d608bba8
+    with:
+      tools-ref: d8eb7d30af784594b5c5e800d99dc9c8d608bba8
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

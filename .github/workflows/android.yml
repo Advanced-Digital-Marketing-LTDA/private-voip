@@ -2,8 +2,8 @@ name: android
 
 # The app and the server have to agree, so a change to either runs the app's tests.
 on:
-  pull_request:
-    paths: ["android/**", "server/**", "deploy/postgres/**", ".github/workflows/android.yml", "!**/*.md"]
+  # pull-request.yml calls it.
+  workflow_call:
   push:
     branches: [main]
     paths: ["android/**", "server/**", "deploy/postgres/**", ".github/workflows/android.yml", "!**/*.md"]
@@ -46,12 +46,12 @@ jobs:
           # Made up: these tests install no app.
           ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
         run: NTFY_PHONE_PASSWORD=$(openssl rand -hex 16) android/test-server/start.sh
-      - name: Tests, mutation tests (at least 80%) and lint
+      - name: Tests and lint
         working-directory: android
         env:
           APP_URL: http://localhost:3100
           CONTROL_URL: http://localhost:3101
-        run: ./gradlew --no-daemon :core:test :core:pitest :app:lintDebug
+        run: ./gradlew --no-daemon :core:test :app:lintDebug
       - name: Upload the reports
         if: failure()
         uses: actions/upload-artifact@v5
@@ -99,3 +99,46 @@ jobs:
             android/app/build/reports
             android/test-server/*.log
           retention-days: 14
+
+  mutation:
+    needs: [core, emulator]
+    if: ${{ !failure() && !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          # A read-only cache never fills on pull requests, and downloading everything
+          # each run hits Maven Central's rate limit (429).
+          cache-read-only: false
+      - name: Start the real server, Postgres and ntfy
+        env:
+          # Made up: these tests install no app.
+          ANDROID_CERT_SHA256: "A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1:A1"
+        run: NTFY_PHONE_PASSWORD=$(openssl rand -hex 16) android/test-server/start.sh
+      - run: ./gradlew --no-daemon :core:testClasses
+        working-directory: android
+      - name: Mutation test the changed lines
+        uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@7827c33b0eef32c90936c2f3016158f06fb3897f
+        with:
+          base: origin/${{ github.base_ref }}
+          tool: pitest
+          package: ":core"
+          goal: "80"
+          working-directory: android
+        env:
+          APP_URL: http://localhost:3100
+          CONTROL_URL: http://localhost:3101
