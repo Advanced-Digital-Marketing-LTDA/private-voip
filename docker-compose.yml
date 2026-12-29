@@ -22,7 +22,9 @@ services:
     exclude_from_hc: true
 
   volume-guard:
-    image: postgres:18.7-alpine3.24
+    build: ./deploy/postgres
+    # Only root can look inside the encrypted volume's folder.
+    user: root
     entrypoint: ["test", "-f", "/vol/.private-voip-encrypted"]
     volumes:
       - /srv/private-voip:/vol:ro
@@ -109,7 +111,7 @@ services:
       - "3000"
 
   ntfy:
-    image: binwiederhier/ntfy:v2.38.4
+    image: binwiederhier/ntfy:v2.39.0
     restart: unless-stopped
     command: serve
     # Not on the encrypted volume, so it still runs while the volume is locked and can

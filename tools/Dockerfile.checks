@@ -2,7 +2,9 @@
 FROM node:26-slim
 WORKDIR /checks
 COPY tools/package.json tools/package-lock.json tools/check-compose.mjs ./
-RUN npm ci --omit=dev --ignore-scripts
+# npm is not used after this install, and every npm release bundles a vulnerable tar.
+RUN npm ci --omit=dev --ignore-scripts \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY docker-compose.yml ./
 USER node
 # Coolify's own resource id, so the check accepts Coolify's network for this resource and no other.
