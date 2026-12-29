@@ -622,15 +622,15 @@ test("the scheduled catch-up runs at once and never starts a run while one is st
   vi.spyOn(console, "log").mockImplementation(() => {});
   const scheduled = startCatchUp(pool, TWILIO, mediaHost(), fetchFn, recordPushes(), 20);
   try {
+    await vi.waitFor(() => assert.equal(calls, 1), 5000);
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(calls, 1);
     release();
-    await new Promise((r) => setTimeout(r, 200));
+    await vi.waitFor(() => assert.ok(calls > 1, "the next run didn't start once the first had finished"), 5000);
   } finally {
     release();
     scheduled.stop();
   }
-  assert.ok(calls > 1, "the next run didn't start once the first had finished");
   const stopped = calls;
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(calls - stopped <= 1, "runs kept starting after stop");
