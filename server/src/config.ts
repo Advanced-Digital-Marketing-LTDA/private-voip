@@ -84,7 +84,7 @@ export function loadMigrationUrl(env: NodeJS.ProcessEnv): string {
 /** What the app needs from Twilio. The two secrets are read from files, never from the environment. */
 export interface TwilioConfig {
   readonly accountSid: string;
-  /** The one number this app serves, in E.164 form such as +14632989623. */
+  /** The one number this app serves, in E.164 form such as +14635550123. */
   readonly phoneNumber: string;
   /** A restricted API key that may list and read Messages; used by the catch-up. */
   readonly apiKeySid: string;
@@ -119,7 +119,7 @@ function secretFile(env: NodeJS.ProcessEnv, name: string, read: (path: string) =
 export function loadTwilioConfig(env: NodeJS.ProcessEnv, read: (path: string) => string): TwilioConfig {
   return {
     accountSid: matching(env, "TWILIO_ACCOUNT_SID", /^AC[0-9a-f]{32}$/, "an Account SID (AC and 32 hex characters)"),
-    phoneNumber: matching(env, "TWILIO_PHONE_NUMBER", /^\+[1-9]\d{6,14}$/, "a number in E.164 form, such as +14632989623"),
+    phoneNumber: matching(env, "TWILIO_PHONE_NUMBER", /^\+[1-9]\d{6,14}$/, "a number in E.164 form, such as +14635550123"),
     apiKeySid: matching(env, "TWILIO_API_KEY_SID", /^SK[0-9a-f]{32}$/, "an API key SID (SK and 32 hex characters)"),
     apiKeySecret: secretFile(env, "TWILIO_API_KEY_SECRET_FILE", read),
     webhookKeyId: matching(env, "TWILIO_WEBHOOK_KEY_ID", /^webhooks_sharedkey_[A-Za-z0-9]+$/, "a shared key id (webhooks_sharedkey_...)"),

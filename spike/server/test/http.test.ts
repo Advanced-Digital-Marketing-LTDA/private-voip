@@ -21,7 +21,7 @@ const config: Config = {
   twilioTwimlAppSid: `AP${"c".repeat(32)}`,
   twilioSharedKeySid: "HKspike",
   twilioSharedKeySecret: "shared-secret",
-  twilioNumber: "+14632989623",
+  twilioNumber: "+14635550123",
   deviceSecret: "d".repeat(43),
   ntfyBaseUrl: "https://ntfy.test",
   ntfyPublishUser: "callserver",
