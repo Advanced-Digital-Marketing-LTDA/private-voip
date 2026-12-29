@@ -9,6 +9,8 @@ RUN npx tsc -p tsconfig.json && node --test 'dist/test/*.test.js' && npm prune -
 FROM node:26-slim
 ENV NODE_ENV=production
 WORKDIR /app
+# npm is not used at runtime. Without -f, the build fails if a new base image moves it.
+RUN rm -r /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/dist dist

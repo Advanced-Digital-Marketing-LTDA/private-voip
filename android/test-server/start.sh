@@ -17,7 +17,7 @@ docker run -d --name android-test-pg -p 127.0.0.1:55435:5432 -e POSTGRES_PASSWOR
 # The init step runs a socket-only server, so wait until Postgres answers on TCP.
 timeout 90 sh -c "until docker exec android-test-pg pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
 
-ntfy=binwiederhier/ntfy:v2.38.4
+ntfy=binwiederhier/ntfy:v2.39.0
 hash() {
   password=$1
   printf '%s\n%s\n' "$password" "$password" | docker run --rm -i "$ntfy" user hash

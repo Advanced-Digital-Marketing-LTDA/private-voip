@@ -86,7 +86,7 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
    | `NTFY_CALLSERVER_HASH` | bcrypt hash of that password |
    | `NTFY_PHONE_HASH` | bcrypt hash of a new password for the `phone` ntfy user |
 
-   Make the hashes with `docker run --rm -it binwiederhier/ntfy:v2.38.4 user hash`. A bcrypt hash contains `$`; if Coolify expands it, write each `$` as `$$`.
+   Make the hashes with `docker run --rm -it binwiederhier/ntfy:v2.39.0 user hash`. A bcrypt hash contains `$`; if Coolify expands it, write each `$` as `$$`.
 4. Deploy. The server image runs the tests during the build and refuses to start if any variable is missing or not `https`. Check `https://CALLS/healthz` returns `ok`.
 
 ### ntfy (set by the compose file, nothing to click)

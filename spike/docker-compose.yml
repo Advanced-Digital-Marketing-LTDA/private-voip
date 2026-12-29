@@ -25,7 +25,7 @@ services:
       - "3000"
 
   ntfy:
-    image: binwiederhier/ntfy:v2.38.4
+    image: binwiederhier/ntfy:v2.39.0
     restart: unless-stopped
     command: serve
     environment:
