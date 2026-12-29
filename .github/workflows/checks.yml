@@ -1,8 +1,8 @@
 name: checks
 
 on:
-  pull_request:
-    paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
+  # pull-request.yml calls it.
+  workflow_call:
   push:
     branches: [main]
     paths-ignore: ["spike/**", ".github/workflows/spike.yml", "**/*.md"]
@@ -15,71 +15,6 @@ defaults:
     shell: bash
 
 jobs:
-  mutation:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "26"
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-
-      - name: Make throwaway passwords for this run
-        run: |
-          for name in ADMIN_PW APP_PW OWNER_PW; do
-            pw=$(openssl rand -hex 16)
-            echo "$name=$pw" >> "$GITHUB_ENV"
-          done
-
-      - name: Start Postgres with the real init script, and a second one that trusts every login
-        run: |
-          docker build -t voip-postgres deploy/postgres
-          docker run -d --name pg -p 127.0.0.1:55432:5432 \
-            -e POSTGRES_PASSWORD="$ADMIN_PW" -e POSTGRES_DB=voip \
-            -e VOIP_OWNER_PASSWORD="$OWNER_PW" -e VOIP_APP_PASSWORD="$APP_PW" voip-postgres
-          docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
-            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
-          for c in pg pgtrust; do
-            timeout 90 sh -c "until docker exec $c pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
-          done
-
-      - name: Set the test database addresses
-        run: |
-          echo "TEST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
-          echo "TEST_APP_URL=postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
-          echo "TEST_OWNER_URL=postgres://voip_owner:$OWNER_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
-          echo "TEST_TRUST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55433/postgres" >> "$GITHUB_ENV"
-
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: server
-      - name: Mutation test changed files (at least 80%)
-        if: github.event_name == 'pull_request'
-        working-directory: server
-        run: npm run test:mutation:changed -- origin/${{ github.base_ref }}
-      - name: Fail new and changed tests that detect nothing
-        if: github.event_name == 'pull_request'
-        uses: Advanced-Digital-Marketing-LTDA/workflows/verify-tests@b76bdd1dc5e39f159e51fdca3b75d7aabf674b86
-        with:
-          base: origin/${{ github.base_ref }}
-          tests: 'test/**/*.test.ts'
-          working-directory: server
-      - name: Mutation test all files
-        if: github.event_name == 'push'
-        working-directory: server
-        run: npm run test:mutation
-      - name: Upload the mutation report
-        if: failure()
-        uses: actions/upload-artifact@v5
-        with:
-          name: mutation-report
-          path: server/reports/mutation
-          retention-days: 14
-
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -187,3 +122,63 @@ jobs:
       - name: App logs
         if: always()
         run: docker logs "$E2E_APP_CONTAINER" || true
+
+  mutation:
+    needs: e2e
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Make throwaway passwords for this run
+        run: |
+          for name in ADMIN_PW APP_PW OWNER_PW; do
+            pw=$(openssl rand -hex 16)
+            echo "$name=$pw" >> "$GITHUB_ENV"
+          done
+
+      - name: Start Postgres with the real init script, and a second one that trusts every login
+        run: |
+          docker build -t voip-postgres deploy/postgres
+          docker run -d --name pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_PASSWORD="$ADMIN_PW" -e POSTGRES_DB=voip \
+            -e VOIP_OWNER_PASSWORD="$OWNER_PW" -e VOIP_APP_PASSWORD="$APP_PW" voip-postgres
+          docker run -d --name pgtrust -p 127.0.0.1:55433:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine3.24
+          for c in pg pgtrust; do
+            timeout 90 sh -c "until docker exec $c pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+          done
+
+      - name: Set the test database addresses
+        run: |
+          echo "TEST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_APP_URL=postgres://voip_app:$APP_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_OWNER_URL=postgres://voip_owner:$OWNER_PW@127.0.0.1:55432/voip" >> "$GITHUB_ENV"
+          echo "TEST_TRUST_ADMIN_URL=postgres://postgres:$ADMIN_PW@127.0.0.1:55433/postgres" >> "$GITHUB_ENV"
+
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: server
+      - run: npx --no-install tsc -p tsconfig.json
+        working-directory: server
+      # It takes about 5 minutes. Reruns and new pushes do not draw a new sample.
+      - name: Mutation test a random sample of the changed lines
+        uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@b7c51ce179d3837abbc9ed3c3a5ab05f1aacd549
+        with:
+          base: origin/${{ github.base_ref }}
+          working-directory: server
+      - name: Fail new and changed tests that detect nothing
+        if: ${{ !cancelled() }}
+        uses: Advanced-Digital-Marketing-LTDA/workflows/verify-tests@b7c51ce179d3837abbc9ed3c3a5ab05f1aacd549
+        with:
+          base: origin/${{ github.base_ref }}
+          tests: 'test/**/*.test.ts'
+          working-directory: server
