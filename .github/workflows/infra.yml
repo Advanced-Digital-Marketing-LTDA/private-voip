@@ -122,18 +122,22 @@ jobs:
           [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'MessageSid=x' http://127.0.0.1:3000/twilio/sms)" = 403 ]
           docker logs app
 
-      - name: volume-guard passes only while the encrypted volume is mounted
+      - name: volume-guard passes only while the encrypted volume's marker file is there
         run: |
           # Docker Compose refuses Coolify's own exclude_from_hc key.
           sed '/exclude_from_hc:/d' docker-compose.yml > compose.guard.yml
-          guard() { docker compose -f compose.guard.yml run --rm --no-deps volume-guard; }
+          guard() { docker compose -f compose.guard.yml run --no-deps --name guard volume-guard; }
           # Only root can open the folder, as deploy/luks/create-volume.sh leaves it.
           sudo install -d -m 700 /srv/private-voip
           docker compose -f compose.guard.yml build volume-guard
-          code=0; guard || code=$?
-          [ "$code" = 1 ] || { echo "without the marker the guard exited with $code, not 1" >&2; exit 1; }
+          guard || true
+          # The container's own status, because Docker Compose also exits with 1 when it can't run the guard.
+          code=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' guard)
+          docker rm guard
+          [ "$code" = "exited 1" ] || { echo "without the marker the guard was '$code', not 'exited 1'" >&2; exit 1; }
           sudo touch /srv/private-voip/.private-voip-encrypted
           guard
+          docker rm guard
           sudo rm -r /srv/private-voip
           rm compose.guard.yml
 
