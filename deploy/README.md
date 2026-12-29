@@ -178,7 +178,7 @@ The app won't start until steps 1 to 4 are done, so do them before merging. Step
    | Variable | Value |
    | --- | --- |
    | `TWILIO_ACCOUNT_SID` | the account SID (`AC…`) |
-   | `TWILIO_PHONE_NUMBER` | the number, such as `+14632989623` |
+   | `TWILIO_PHONE_NUMBER` | the number, such as `+14635550123` |
    | `TWILIO_API_KEY_SID` | the catch-up key's SID (`SK…`) |
    | `TWILIO_WEBHOOK_KEY_ID` | the shared key id (`webhooks_sharedkey_…`) |
 

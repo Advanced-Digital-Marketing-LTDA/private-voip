@@ -7,7 +7,7 @@ import { rng, sign } from "./helpers.js";
 const key = { sid: "HKspikekey", secret: "shared-secret-value" };
 const settings = `key=${key.sid},algorithm=HMAC_SHA256`;
 const url = "https://calls.test/twilio/voice/incoming";
-const params = { AccountSid: "AC1", CallSid: "CA1", From: "+15550001111", To: "+14632989623", Direction: "inbound" };
+const params = { AccountSid: "AC1", CallSid: "CA1", From: "+15550001111", To: "+14635550123", Direction: "inbound" };
 
 test("accepts a request signed with our shared key and HMAC_SHA256", () => {
   assert.equal(isSignedByTwilio(key, sign(key.secret, url, params), settings, url, params), true);

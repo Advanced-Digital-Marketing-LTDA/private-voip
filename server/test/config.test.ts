@@ -87,7 +87,7 @@ test("the migration URL must be a postgres URL with a password", () => {
 
 const twilioEnv = {
   TWILIO_ACCOUNT_SID: `AC${"a".repeat(32)}`,
-  TWILIO_PHONE_NUMBER: "+14632989623",
+  TWILIO_PHONE_NUMBER: "+14635550123",
   TWILIO_API_KEY_SID: `SK${"b".repeat(32)}`,
   TWILIO_API_KEY_SECRET_FILE: "/run/secrets/voip/api",
   TWILIO_WEBHOOK_KEY_ID: "webhooks_sharedkey_abc123",
@@ -103,7 +103,7 @@ const readFile = (path: string): string => {
 test("reads the Twilio settings, and the two secrets from their files without the trailing newline", () => {
   assert.deepEqual(loadTwilioConfig(twilioEnv, readFile), {
     accountSid: twilioEnv.TWILIO_ACCOUNT_SID,
-    phoneNumber: "+14632989623",
+    phoneNumber: "+14635550123",
     apiKeySid: twilioEnv.TWILIO_API_KEY_SID,
     apiKeySecret: "api-secret",
     webhookKeyId: "webhooks_sharedkey_abc123",
@@ -114,7 +114,7 @@ test("reads the Twilio settings, and the two secrets from their files without th
 test("refuses to start when a Twilio setting is missing or malformed", () => {
   const bad: Record<string, (string | undefined)[]> = {
     TWILIO_ACCOUNT_SID: [undefined, "", `AC${"a".repeat(31)}`, `SK${"a".repeat(32)}`, `AC${"A".repeat(32)}`],
-    TWILIO_PHONE_NUMBER: [undefined, "4632989623", "+0463298962", "+1 463 298 9623"],
+    TWILIO_PHONE_NUMBER: [undefined, "4635550123", "+0463555012", "+1 463 555 0123"],
     TWILIO_API_KEY_SID: [undefined, `AC${"b".repeat(32)}`, `SK${"b".repeat(33)}`],
     TWILIO_WEBHOOK_KEY_ID: [undefined, "sharedkey_abc", "webhooks_sharedkey_", "webhooks_sharedkey_a-b"],
     TWILIO_API_KEY_SECRET_FILE: [undefined, "/missing"],
@@ -220,7 +220,7 @@ test("each Twilio and calling setting must match its whole shape, and a refusal 
   const voiceEnv = { TWILIO_VOICE_KEY_SID: `SK${"c".repeat(32)}`, TWILIO_VOICE_KEY_SECRET_FILE: "/run/secrets/voip/api", TWILIO_TWIML_APP_SID: `AP${"d".repeat(32)}` };
   const shapes: [string, string, string, boolean][] = [
     ["TWILIO_ACCOUNT_SID", `AC${"a".repeat(32)}`, "an Account SID (AC and 32 hex characters)", false],
-    ["TWILIO_PHONE_NUMBER", "+14632989623", "a number in E.164 form, such as +14632989623", false],
+    ["TWILIO_PHONE_NUMBER", "+14635550123", "a number in E.164 form, such as +14635550123", false],
     ["TWILIO_API_KEY_SID", `SK${"b".repeat(32)}`, "an API key SID (SK and 32 hex characters)", false],
     ["TWILIO_WEBHOOK_KEY_ID", "webhooks_sharedkey_abc123", "a shared key id (webhooks_sharedkey_...)", false],
     ["TWILIO_VOICE_KEY_SID", `SK${"c".repeat(32)}`, "an API key SID (SK and 32 hex characters)", true],

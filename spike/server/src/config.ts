@@ -63,7 +63,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     twilioTwimlAppSid: matching(env, "TWILIO_TWIML_APP_SID", /^AP[0-9a-f]{32}$/, "a TwiML App SID (AP...)"),
     twilioSharedKeySid: required(env, "TWILIO_WEBHOOK_SHARED_KEY_SID"),
     twilioSharedKeySecret: required(env, "TWILIO_WEBHOOK_SHARED_KEY_SECRET"),
-    twilioNumber: matching(env, "TWILIO_NUMBER", /^\+[1-9]\d{6,14}$/, "an E.164 number like +14632989623"),
+    twilioNumber: matching(env, "TWILIO_NUMBER", /^\+[1-9]\d{6,14}$/, "an E.164 number like +14635550123"),
     deviceSecret: matching(env, "DEVICE_SECRET", /^[A-Za-z0-9_-]{43,}$/, "at least 43 base64url characters (openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"),
     ntfyBaseUrl: httpsOrigin(env, "NTFY_BASE_URL"),
     ntfyPublishUser: matching(env, "NTFY_PUBLISH_USER", /^[A-Za-z0-9_-]+$/, "a ntfy user name"),

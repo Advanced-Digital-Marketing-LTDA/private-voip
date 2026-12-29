@@ -1,12 +1,12 @@
 # Calls spike (PHONE-1)
 
-Throwaway test: does the Android phone ring within 15 seconds when a call reaches +14632989623 while the app is closed and the phone is locked?
+Throwaway test: does the Android phone ring within 15 seconds when a call reaches the app's Twilio number while the app is closed and the phone is locked?
 
 Nothing here is production code. Delete `spike/` once the result is recorded.
 
 ## How it works
 
-1. A call to +14632989623 hits `POST /twilio/voice/incoming`. The server checks the Twilio signature (shared key, HMAC_SHA256 only) and puts the caller in a conference, muted, hearing US ringback.
+1. A call to the app's Twilio number hits `POST /twilio/voice/incoming`. The server checks the Twilio signature (shared key, HMAC_SHA256 only) and puts the caller in a conference, muted, hearing US ringback.
 2. At the same moment the server sends an encrypted Web Push (urgency `high`) to the phone's UnifiedPush endpoint on the private ntfy server.
 3. The ntfy app on the phone hands the push to the spike app. The app starts a `phoneCall` foreground service, shows a full-screen call notification, registers the call with Android (Core-Telecom) and plays the ringtone.
 4. Answering opens the ring screen; the app gets a Twilio Voice token and joins the same conference through the TwiML App (`POST /twilio/voice/client`). The first join wins. The call counts as answered only when Twilio's conference callback (`POST /twilio/voice/conference`, set on both legs since either can enter first) reports the app's leg in the conference; if that doesn't happen within 10 s, the server ends both legs.
@@ -62,7 +62,7 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
    ```
 
    Changes take 30 to 90 seconds to apply. Until then Twilio signs with the auth token and the server refuses the webhooks (logged as `webhook_refused`).
-4. **Phone number +14632989623** — Console → Phone Numbers → Active numbers → +14632989623 → Voice configuration. Write down the current values first so they can be put back after the spike.
+4. **Phone number** — Console → Phone Numbers → Active numbers → the app's number → Voice configuration. Write down the current values first so they can be put back after the spike.
    - A call comes in: Webhook, `https://CALLS/twilio/voice/incoming`, `HTTP POST`
    - Call status changes: `https://CALLS/twilio/voice/status`, `HTTP POST`
 
@@ -79,6 +79,7 @@ Placeholders: `CALLS` = the call server's domain (for example `calls.example.com
    | `TWILIO_ACCOUNT_SID` | `AC…` |
    | `TWILIO_API_KEY_SID` / `TWILIO_API_KEY_SECRET` | Standard key from Twilio step 1 |
    | `TWILIO_TWIML_APP_SID` | `AP…` from Twilio step 2 |
+   | `TWILIO_NUMBER` | the app's Twilio number in E.164 form, such as `+14635550123` |
    | `TWILIO_WEBHOOK_SHARED_KEY_SID` / `TWILIO_WEBHOOK_SHARED_KEY_SECRET` | id and secret from Twilio step 3a |
    | `DEVICE_SECRET` | `openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '='` |
    | `NTFY_PUBLISH_PASSWORD` | a new random password for the `callserver` ntfy user |
@@ -132,7 +133,7 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`. Install it either way:
 
 ## Test plan
 
-Swipe the app away, lock the phone, and call +14632989623 from another phone.
+Swipe the app away, lock the phone, and call the app's Twilio number from another phone.
 
 1. 5 calls with the phone locked for under a minute.
 2. 5 calls after the phone has sat locked and still for at least 30 minutes (Doze).

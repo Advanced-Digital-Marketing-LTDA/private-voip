@@ -12,7 +12,7 @@ const valid = {
   TWILIO_TWIML_APP_SID: `AP${"c".repeat(32)}`,
   TWILIO_WEBHOOK_SHARED_KEY_SID: "HKkey",
   TWILIO_WEBHOOK_SHARED_KEY_SECRET: "shared",
-  TWILIO_NUMBER: "+14632989623",
+  TWILIO_NUMBER: "+14635550123",
   DEVICE_SECRET: "x".repeat(43),
   NTFY_BASE_URL: "https://ntfy.example.com",
   NTFY_PUBLISH_USER: "callserver",
@@ -48,7 +48,7 @@ test("insecure or malformed values are refused", () => {
     { PUBLIC_BASE_URL: "https://calls.example.com/path" },
     { NTFY_BASE_URL: "http://ntfy.example.com" },
     { DEVICE_SECRET: "short" },
-    { TWILIO_NUMBER: "14632989623" },
+    { TWILIO_NUMBER: "14635550123" },
     { TWILIO_API_KEY_SID: `AK${"b".repeat(32)}` },
     { PORT: "70000" },
   ];
