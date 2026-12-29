@@ -5,6 +5,8 @@
 // "Incoming call" and nothing else. Reading what arrived means opening the app, which
 // fetches the sealed history and opens it with the device's key.
 
+import { LOCKED_CHECK } from "./pages.js";
+
 export const SERVICE_WORKER_SCRIPT = `"use strict";
 const TITLES = { text: "New text", call: "Incoming call" };
 
@@ -36,7 +38,7 @@ export const PUSH_SCRIPT = `"use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("push-status").textContent = text; };
-
+${LOCKED_CHECK}
   async function post(path, body) {
     const res = await fetch(path, {
       method: "POST",
@@ -45,6 +47,7 @@ export const PUSH_SCRIPT = `"use strict";
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
+    leaveIfLocked(res, data);
     if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
     return data;
   }
@@ -52,6 +55,7 @@ export const PUSH_SCRIPT = `"use strict";
   async function serverKey() {
     const res = await fetch("/api/push/key", { credentials: "same-origin" });
     const data = await res.json();
+    leaveIfLocked(res, data);
     if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
     // As bytes: every browser takes a BufferSource; not all take the base64url string.
     const b64 = data.publicKey.replaceAll("-", "+").replaceAll("_", "/");

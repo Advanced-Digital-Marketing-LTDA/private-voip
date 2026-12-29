@@ -123,8 +123,48 @@ jobs:
         if: always()
         run: docker logs "$E2E_APP_CONTAINER" || true
 
+  unlock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Make this runner a small copy of the server, with a real encrypted volume
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cryptsetup
+          sudo env "PATH=$PATH" e2e/unlock/setup.sh
+      - name: Lock and unlock it in Chromium
+        working-directory: e2e
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+          node --env-file=unlock/.env node_modules/@playwright/test/cli.js test -c unlock.config.ts
+      - name: Upload the E2E report
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: unlock-report
+          path: |
+            e2e/reports/e2e
+            e2e/test-results
+          retention-days: 14
+      - name: Logs
+        if: always()
+        run: |
+          sudo journalctl --no-pager -u 'private-voip-unlock*'
+          sudo cat /opt/unlock-e2e/coolify.log
+          docker logs abcdefghijklmnopqrstuvwx-unlock-1
+          docker logs coolify-proxy
+
   mutation:
-    needs: e2e
+    needs: [e2e, unlock]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -21,7 +21,7 @@ Required for every change, and run in CI on every pull request that changes more
 - Functionality tests through the real server code against a real Postgres (`server/test`, Vitest).
 - Property tests with fast-check for logic that takes any input.
 - Mutation tests with Stryker on Vitest (with `ignoreStatic`). On a pull request a random sample of the changed lines must score at least 80%. Every night a random half of the server is tested, and an issue lists the weak spots below 80%.
-- End-to-end tests with Playwright in Chromium against the built container (`e2e/`).
+- End-to-end tests with Playwright in Chromium against the built container (`e2e/`), and for the unlock screen against a small copy of the server with a real encrypted volume (`e2e/unlock`).
 - For `android/core`: functionality tests against the real server (`android/test-server`), property tests with kotest and mutation tests with PIT, at least 80%. For `android/app`: end-to-end tests on an emulator without Google services.
 
 Not allowed: tests that only check that content, text, files or elements exist; mocking a mock (only outside services such as Twilio and push services are stood in for).

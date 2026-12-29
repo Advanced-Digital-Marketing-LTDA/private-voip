@@ -7,6 +7,12 @@
     <string name="session_ended">Your session ended. Sign in again.</string>
     <string name="try_again">Try again</string>
     <string name="working">Working…</string>
+    <string name="server_locked">The server is locked. It restarted, and your data stays encrypted until you enter the passphrase.</string>
+    <string name="passphrase">Passphrase</string>
+    <string name="unlock">Unlock</string>
+    <string name="app_not_running">The server is unlocked, but the phone app isn’t running on it.</string>
+    <string name="start_app">Start the phone app</string>
+    <string name="starting">Unlocked. The phone app is starting, and this screen opens it when it’s ready…</string>
     <string name="not_set_up">Encryption isn’t set up yet. Set it up in the web app, then check again.</string>
     <string name="check_again">Check again</string>
     <string name="waiting">In the web app, on a device that can already read your history, approve the device with this code:</string>

@@ -9,7 +9,8 @@
 #
 # All data lives on the encrypted volume mounted at /srv/private-voip
 # (deploy/luks/). If that volume isn't open, `volume-guard` fails and nothing
-# that stores data starts.
+# that stores data starts. `unlock` and `ntfy` don't use that volume: while it's locked, ntfy
+# delivers the reminder and `unlock` answers at the app's address and asks for the passphrase.
 services:
   checks:
     build:
@@ -104,11 +105,51 @@ services:
       TWILIO_TWIML_APP_SID: ${TWILIO_TWIML_APP_SID}
     volumes:
       - /srv/private-voip/secrets:/run/secrets/voip:ro
+      # Off the encrypted volume: the public halves of the passkeys, for `unlock`.
+      - unlock-passkeys:/var/lib/voip-unlock
     networks:
       - db
       - default
     expose:
       - "3000"
+
+  # The unlock screen. It can only ask the server's unlock helper (deploy/unlock) through that
+  # helper's socket: it has no Docker access, no database, no secret and no encrypted data.
+  unlock:
+    build: ./server
+    command: ["node", "dist/src/bin/unlock.js"]
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      APP_ORIGIN: ${APP_ORIGIN}
+      ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256}
+      UNLOCK_SOCKET: /run/voip-unlock/socket
+    volumes:
+      - unlock-passkeys:/var/lib/voip-unlock:ro
+      - /var/lib/private-voip-unlock:/run/voip-unlock:ro
+    networks:
+      - default
+    expose:
+      - "3000"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    # The app's own address, below the app's route (Traefik ranks that by its rule's length) and
+    # above a catch-all of the proxy's: Traefik drops the app's route while the app
+    # is stopped, and only then does this one get the requests. It names this app's host only.
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${COOLIFY_RESOURCE_UUID}
+      - traefik.http.routers.private-voip-unlock.entryPoints=https
+      - traefik.http.routers.private-voip-unlock.rule=Host(`${APP_HOST}`)
+      - traefik.http.routers.private-voip-unlock.priority=10
+      - traefik.http.routers.private-voip-unlock.tls=true
+      - traefik.http.routers.private-voip-unlock.tls.certresolver=letsencrypt
+      - traefik.http.routers.private-voip-unlock.service=private-voip-unlock
+      - traefik.http.services.private-voip-unlock.loadbalancer.server.port=3000
 
   ntfy:
     image: binwiederhier/ntfy:v2.39.0
@@ -142,3 +183,4 @@ networks:
 
 volumes:
   ntfy-auth:
+  unlock-passkeys:

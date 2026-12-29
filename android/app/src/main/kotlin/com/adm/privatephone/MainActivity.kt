@@ -83,7 +83,13 @@ private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
     val place = model.place
     val open = model.open
     when {
-        place !is Place.History -> AccountScreen(model, place, onSignIn = { model.signIn(activity) })
+        place !is Place.History -> AccountScreen(
+            model,
+            place,
+            onSignIn = { model.signIn(activity) },
+            onUnlock = { model.unlock(activity, it) },
+            onStart = { model.startApp(activity) },
+        )
         model.settingsOpen -> SettingsScreen(model, onTurnOn = { model.turnOnNotifications(activity) })
         model.dialing -> NewCallScreen(model)
         open == null -> ConversationList(model, place)
@@ -106,7 +112,7 @@ private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
 /** Whether a step is running, and what went wrong. */
 @Composable
 fun Status(model: PhoneViewModel, modifier: Modifier = Modifier) {
-    if (model.working) Text(stringResource(R.string.working), modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (model.working) Text(stringResource(if (model.starting) R.string.starting else R.string.working), modifier.semantics { liveRegion = LiveRegionMode.Polite })
     for (problem in listOfNotNull(model.problem, model.loadProblem)) {
         Problem(problem, modifier)
     }

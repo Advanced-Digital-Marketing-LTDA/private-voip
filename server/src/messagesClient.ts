@@ -12,6 +12,8 @@
 // The steps (window.PrivateVoipMessages) take the API, the keys script and the key as
 // arguments, so the tests run this same script in node:vm against a real server.
 
+import { LOCKED_CHECK } from "./pages.js";
+
 export const MESSAGES_SCRIPT = `"use strict";
 (() => {
   const dec = new TextDecoder();
@@ -111,7 +113,7 @@ export const MESSAGES_SCRIPT = `"use strict";
   // ---- The home page ----
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("messages-status").textContent = text; };
-
+${LOCKED_CHECK}
   async function call(method, path, body) {
     const res = await fetch(path, {
       method,
@@ -120,6 +122,7 @@ export const MESSAGES_SCRIPT = `"use strict";
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
+    leaveIfLocked(res, data);
     if (!res.ok) throw Object.assign(new Error(data.error ?? "Request failed (" + res.status + ")"), { status: res.status });
     return data;
   }

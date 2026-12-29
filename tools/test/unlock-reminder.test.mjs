@@ -24,7 +24,7 @@ async function pushServer(status) {
   return { server, requests, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-async function run({ marker, status = 200 }) {
+async function run({ marker, status = 200, appUrl = "https://phone.example.com" }) {
   const dir = await mkdtemp(join(tmpdir(), "reminder-"));
   const mount = join(dir, "mount");
   await mkdir(mount);
@@ -32,8 +32,10 @@ async function run({ marker, status = 200 }) {
   const push = await pushServer(status);
   const envFile = join(dir, "reminder.env");
   await writeFile(envFile, `NTFY_URL=${push.url}/\nNTFY_REMINDER_PASSWORD=s3cret-pw\n`);
+  const unlockEnvFile = join(dir, "unlock.env");
+  await writeFile(unlockEnvFile, appUrl === null ? "" : `APP_URL='${appUrl}'\n`);
   const code = await new Promise((resolve) => {
-    execFile("sh", [script], { env: { ...process.env, MOUNT: mount, ENV_FILE: envFile } },
+    execFile("sh", [script], { env: { ...process.env, MOUNT: mount, ENV_FILE: envFile, UNLOCK_ENV_FILE: unlockEnvFile } },
       (err) => resolve(err ? err.code : 0));
   });
   push.server.close();
@@ -49,7 +51,14 @@ test("locked volume: one high-priority push to the unlock topic as user reminder
   assert.equal(r.url, "/unlock");
   assert.equal(r.headers.authorization, `Basic ${Buffer.from("reminder:s3cret-pw").toString("base64")}`);
   assert.equal(r.headers.priority, "high");
-  assert.match(r.body, /unlock\.sh/);
+  // Tapping the push opens the app's own address, which shows the unlock screen.
+  assert.equal(r.headers.click, "https://phone.example.com/");
+});
+
+test("no app address to open: the run fails instead of sending a push that leads nowhere", async () => {
+  const { code, requests } = await run({ marker: false, appUrl: null });
+  assert.equal(code !== 0, true);
+  assert.equal(requests.length, 0);
 });
 
 test("unlocked volume: no push", async () => {

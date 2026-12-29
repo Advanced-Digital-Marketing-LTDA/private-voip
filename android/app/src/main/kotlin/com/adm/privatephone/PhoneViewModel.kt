@@ -5,6 +5,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import com.adm.privatephone.core.Need
 import com.adm.privatephone.core.OutgoingFile
 import com.adm.privatephone.core.Place
 import com.adm.privatephone.core.UnconfirmedException
+import com.adm.privatephone.core.lockedPlace
 import com.adm.privatephone.core.missing
 import com.adm.privatephone.core.normalizeNumber
 import com.adm.privatephone.core.passkeyProblem
@@ -36,6 +38,7 @@ import com.adm.privatephone.core.shownSize
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +97,10 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     var loadProblem by mutableStateOf<String?>(null)
         private set
     var working by mutableStateOf(false)
+        private set
+
+    /** Whether the server is unlocked and its phone app is on its way back. */
+    var starting by mutableStateOf(false)
         private set
 
     /** Whether the settings are open. */
@@ -229,16 +236,60 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     /** Signs in with a passkey; `activity` is where the passkey app shows its own screen. */
     fun signIn(activity: Activity) = step {
         problem = null
-        val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(io { api.loginOptions() })))
-        val answer = CredentialManager.create(activity).getCredential(activity, request).credential
-        if (answer !is PublicKeyCredential) {
-            problem = "The passkey app answered with ${answer.type}, not a passkey."
-            return@step
-        }
-        io { api.login(answer.authenticationResponseJson) }
+        val answer = askPasskey(activity, io { api.loginOptions() }) ?: return@step
+        io { api.login(answer) }
         // Signed in from here on, even if the next request fails.
         place = null
         load()
+    }
+
+    /** The passkey's answer to the server's question; null, with the problem told, if something else came back. */
+    private suspend fun askPasskey(activity: Activity, options: String): String? {
+        val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(options)))
+        val answer = CredentialManager.create(activity).getCredential(activity, request).credential
+        if (answer is PublicKeyCredential) return answer.authenticationResponseJson
+        problem = "The passkey app answered with ${answer.type}, not a passkey."
+        return null
+    }
+
+    fun unlock(activity: Activity, passphrase: String) = startServer(activity) { api.unlock(passphrase, it) }
+
+    fun startApp(activity: Activity) = startServer(activity) { api.startApp(it) }
+
+    /** Asks for the passkey, sends its answer with `request` and waits until the phone app is back. */
+    private fun startServer(activity: Activity, request: (answer: String) -> Boolean) = step {
+        problem = null
+        loadProblem = null
+        val isStarting = try {
+            val answer = askPasskey(activity, io { api.unlockOptions() }) ?: return@step
+            io { request(answer) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            problem = explain(e)
+            // The volume can be open although the step failed, when only the start was refused or the answer was lost,
+            // and another device may have brought the app back, which leaves no problem to tell.
+            load()
+            if (place !is Place.Locked) problem = null
+            return@step
+        }
+        if (isStarting) waitForApp() else load()
+    }
+
+    private suspend fun waitForApp() {
+        starting = true
+        // Whatever ends the wait, the volume is open now and needs no passphrase.
+        place = Place.Locked(open = true)
+        try {
+            val end = SystemClock.elapsedRealtime() + START_LIMIT_MS
+            while (SystemClock.elapsedRealtime() < end) {
+                if (io { account.placeOnceStarted() } != null) return load()
+                delay(START_POLL_MS)
+            }
+            problem = "The phone app hasn’t started within 10 minutes. Look at its deployment log in Coolify."
+        } finally {
+            starting = false
+        }
     }
 
     fun recover(waiting: Place.Waiting, typed: String) = step {
@@ -335,7 +386,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        // No problem to tell means that the sign-in screen has taken this one's place.
+        // No problem to tell means that the sign-in or unlock screen has taken this one's place.
         Attachment.Failed(explain(e).orEmpty())
     }
 
@@ -380,13 +431,17 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** What the screen says; null when it's the sign-in screen, which says that the session ended. */
+    /** What the screen says; null when it's the sign-in or the unlock screen, which says what happened. */
     private fun explain(e: Exception): String? {
         Log.e(TAG, "Something failed", e)
         // With a session still there, it's a late answer to a request from before this one began.
         if (e is ApiException && e.status == UNAUTHORIZED && !api.hasSession && place is Place.SignedIn) {
             // What was being written stays for when this phone is signed in again.
             signedOut(ended = true)
+            return null
+        }
+        lockedPlace(e)?.let {
+            place = it
             return null
         }
         return when (e) {
@@ -404,5 +459,7 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         private const val TAG = "PrivatePhone"
         private const val UNAUTHORIZED = 401
         private const val MAX_PICTURE_SIDE = 1600
+        private const val START_POLL_MS = 3_000L
+        private const val START_LIMIT_MS = 600_000L
     }
 }

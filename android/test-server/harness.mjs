@@ -7,19 +7,24 @@
 // TEST_OWNER_URL, ANDROID_CERT_SHA256, NTFY_BASE_URL, NTFY_SERVER_PASSWORD and NTFY_PHONE_PASSWORD, then: node harness.mjs <app port> <control port>
 import { generateKeyPairSync, randomBytes, webcrypto } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createApp } from "../../server/dist/src/app.js";
 import { loadConfig } from "../../server/dist/src/config.js";
 import { KEYS_SCRIPT } from "../../server/dist/src/keysClient.js";
 import { mediaHost } from "../../server/dist/src/mediaHost.js";
 import { migrate } from "../../server/dist/src/migrate.js";
+import { copyPasskeys, readPasskeyCopy } from "../../server/dist/src/passkeyCopy.js";
 import { encryptPayload, pusher, vapidKeyFromPem } from "../../server/dist/src/push.js";
 import { seal } from "../../server/dist/src/sealed.js";
 import { mediaAad, mediaPlaintext, messageAad, storeInbound } from "../../server/dist/src/texts.js";
 import { TWILIO, VOICE } from "../../server/dist/test/helpers/twilio.js";
 import { expectedSignature } from "../../server/dist/src/twilio.js";
+import { createUnlockApp } from "../../server/dist/src/unlock.js";
 
 const pg = createRequire(new URL("../../server/package.json", import.meta.url))("pg");
 const [appPort, controlPort] = process.argv.slice(2).map(Number);
@@ -64,9 +69,35 @@ await migrate(process.env.TEST_OWNER_URL);
 // Push addresses are https only. In this throwaway database, the tests' own ntfy is allowed too.
 await admin.query(`alter table app.push_subscriptions drop constraint push_subscriptions_endpoint_check,
   add constraint push_subscriptions_endpoint_check check (endpoint ~ '^(https://|http://localhost:)')`);
-const app = createApp(pool, config, TWILIO, twilio, mediaHost(), push, { config: VOICE, sdk: "" });
+const passkeysFile = join(mkdtempSync(join(tmpdir(), "voip-passkeys-")), "passkeys.json");
+const app = createApp(pool, config, TWILIO, twilio, mediaHost(), push, { config: VOICE, sdk: "" }, () => copyPasskeys(pool, passkeysFile));
+
+/** How long the app takes to be back once Coolify was asked to start it. */
+const START_MS = 1_500;
+/** While the encrypted volume is locked, the real unlock service answers instead of the app; only the server's root helper is stood in for. */
+let locked = null;
+function lockedServer(passphrase, refusals, unlockMs) {
+  let open = false;
+  const start = () => {
+    if (refusals-- > 0) return "refused 503";
+    const starting = locked;
+    setTimeout(() => {
+      if (locked === starting) locked = null;
+    }, START_MS);
+    return "starting";
+  };
+  return createUnlockApp(config, () => readPasskeyCopy(passkeysFile), async (command, typed) => {
+    if (command === "status") return open ? "open" : "locked";
+    if (command === "start") return open ? start() : "locked";
+    if (typed !== passphrase) return "wrong 4";
+    await new Promise((resolve) => setTimeout(resolve, unlockMs));
+    open = true;
+    return start();
+  });
+}
 const server = createServer((req, res) => {
-  if (req.url === held) waiting.push([req, res]);
+  if (locked !== null) locked.handle(req, res);
+  else if (req.url === held) waiting.push([req, res]);
   else app.handle(req, res);
 }).listen(appPort, "127.0.0.1");
 
@@ -132,6 +163,7 @@ const commands = {
     refuse = null;
     hungUp = [];
     held = null;
+    locked = null;
     for (const [, res] of waiting.splice(0)) res.destroy();
     web = null;
   },
@@ -186,6 +218,15 @@ const commands = {
   },
   async start() {
     if (!server.listening) await once(server.listen(appPort, "127.0.0.1"), "listening");
+  },
+  /** Restarts the server: its volume is locked with this passphrase, and Coolify refuses the first `refusals` starts. Unlocking takes `unlockMs`. */
+  async lock({ passphrase, refusals = 0, unlockMs = 0 }) {
+    await copyPasskeys(pool, passkeysFile);
+    locked = lockedServer(passphrase, refusals, unlockMs);
+  },
+  /** Someone unlocks the server from another device, and its app is back. */
+  async unlockedElsewhere() {
+    locked = null;
   },
   async refuse(answer) {
     refuse = answer;

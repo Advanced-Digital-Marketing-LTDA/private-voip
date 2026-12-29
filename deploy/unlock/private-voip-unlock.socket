@@ -1,0 +1,14 @@
+[Unit]
+Description=Unlock helper socket for the private-voip unlock screen
+
+[Socket]
+ListenStream=/var/lib/private-voip-unlock/socket
+Accept=yes
+MaxConnections=4
+# The unlock container's user, by number: it needs no account on the server.
+SocketUser=1000
+SocketMode=0600
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target

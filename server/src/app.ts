@@ -75,7 +75,7 @@ export interface Route {
   handle(ctx: Context): Promise<void>;
 }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -86,7 +86,7 @@ class HttpError extends Error {
   }
 }
 
-function parseCookies(header: string | undefined): Map<string, string> {
+export function parseCookies(header: string | undefined): Map<string, string> {
   const cookies = new Map<string, string>();
   for (const part of (header ?? "").split(";")) {
     const eq = part.indexOf("=");
@@ -95,11 +95,11 @@ function parseCookies(header: string | undefined): Map<string, string> {
   return cookies;
 }
 
-function cookie(name: string, value: string, maxAgeMs: number): string {
+export function cookie(name: string, value: string, maxAgeMs: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
 }
 
-function send(res: ServerResponse, status: number, type: string, body: string | Buffer, extra: Record<string, string | string[]> = {}): void {
+export function send(res: ServerResponse, status: number, type: string, body: string | Buffer, extra: Record<string, string | string[]> = {}): void {
   res.writeHead(status, {
     "content-type": type,
     "cache-control": "no-store",
@@ -111,7 +111,7 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
   res.end(body);
 }
 
-function json(res: ServerResponse, status: number, value: unknown, extra: Record<string, string | string[]> = {}): void {
+export function json(res: ServerResponse, status: number, value: unknown, extra: Record<string, string | string[]> = {}): void {
   send(res, status, "application/json", JSON.stringify(value), extra);
 }
 
@@ -128,7 +128,7 @@ async function readBody(req: IncomingMessage, limit = BODY_LIMIT): Promise<strin
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
+export async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(415, "content-type must be application/json");
   }
@@ -195,6 +195,7 @@ const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>
  * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
  * fetches them; `push` tells subscribed devices that something arrived. `voice` holds the
  * key that signs the browsers' calling passes and the Twilio Voice SDK's browser bundle.
+ * `copyPasskeys` brings the unlock service's copy of the passkeys up to date.
  */
 export function createApp(
   db: pg.Pool,
@@ -204,6 +205,7 @@ export function createApp(
   host: MediaHost,
   push: Pusher,
   voice: { readonly config: VoiceConfig; readonly sdk: string },
+  copyPasskeys: () => Promise<void>,
 ): App {
   /** Twilio signs the URL as configured; the app's origin plus the path and query it was called with is that URL. */
   const signedForm = async (req: IncomingMessage): Promise<URLSearchParams> => {
@@ -286,6 +288,12 @@ export function createApp(
         const { response, label } = await body();
         const done = await finishRegistration(db, rp, cookies.get(FLOW_COOKIE), response, label);
         if (done === null) throw new HttpError(400, "The passkey couldn't be added; open a new enrollment link");
+        try {
+          await copyPasskeys();
+        } catch (err) {
+          console.error(JSON.stringify({ event: "passkey_copy_failed", message: String(err) }));
+          throw new HttpError(500, "The passkey was added and can sign in, but it can't unlock the server until the app has restarted", "passkey_not_copied");
+        }
         signedIn(res, done.sessionToken);
       },
     },

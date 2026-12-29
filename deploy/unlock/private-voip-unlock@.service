@@ -1,0 +1,12 @@
+[Unit]
+Description=Unlock helper for the private-voip encrypted volume
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/private-voip-unlock-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# A crash must not write memory, which can hold the passphrase, to the disk.
+LimitCORE=0
+RuntimeMaxSec=110
