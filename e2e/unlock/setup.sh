@@ -11,7 +11,7 @@ UUID=abcdefghijklmnopqrstuvwx
 WORK=/opt/unlock-e2e
 CONTAINER=/var/lib/private-voip/volume.luks
 MOUNT=/srv/private-voip
-if [ -e "$CONTAINER" ] || [ -e "$MOUNT" ]; then echo "this machine has a phone server already" >&2; exit 1; fi
+if [[ -e "$CONTAINER" || -e "$MOUNT" ]]; then echo "this machine has a phone server already" >&2; exit 1; fi
 random() { openssl rand -hex 16; }
 PASSPHRASE="$(random) with spaces"
 TOKEN="1|$(random)"
@@ -120,7 +120,7 @@ compose=(docker compose -p "$UUID" --project-directory "$PWD" --env-file "$WORK/
 printf '%s\n' "${compose[@]}" > "$WORK/compose"
 TOKEN=$TOKEN UUID=$UUID WORK=$WORK nohup node e2e/unlock/coolify.mjs > "$WORK/coolify.log" 2>&1 &
 
-curl_app() { curl -fsS --noproxy '*' --resolve "$APP_HOST:443:127.0.0.1" "https://$APP_HOST$1"; }
+curl_app() { local path=$1; curl -fsS --noproxy '*' --resolve "$APP_HOST:443:127.0.0.1" "https://$APP_HOST$path"; }
 export -f curl_app; export APP_HOST
 timeout 90 bash -c 'until curl_app /healthz; do sleep 1; done'
 timeout 10 bash -c 'until curl -sS -o /dev/null --noproxy "*" https://localhost:8443/; do sleep 1; done'

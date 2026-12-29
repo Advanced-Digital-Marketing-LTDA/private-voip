@@ -181,9 +181,15 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             throw UnconfirmedException(e)
         } catch (e: ApiException) {
             // The server can fail after Twilio has taken the text, and so can a proxy in front of it.
-            if (e.status in REFUSED || e.code == NOT_SENT || lockedPlace(e) != null) throw e
+            if (wasNotSent(e)) throw e
             throw UnconfirmedException(e)
         }
+    }
+
+    private fun wasNotSent(e: ApiException) = when {
+        e.status in REFUSED -> true
+        e.code == NOT_SENT -> true
+        else -> lockedPlace(e) != null
     }
 
     /** Where pushes for this device go, and the keys that encrypt them. */

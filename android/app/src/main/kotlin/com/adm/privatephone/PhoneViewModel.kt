@@ -26,6 +26,7 @@ import com.adm.privatephone.core.MediaFile
 import com.adm.privatephone.core.Need
 import com.adm.privatephone.core.OutgoingFile
 import com.adm.privatephone.core.Place
+import com.adm.privatephone.core.Start
 import com.adm.privatephone.core.UnconfirmedException
 import com.adm.privatephone.core.lockedPlace
 import com.adm.privatephone.core.missing
@@ -280,13 +281,18 @@ class PhoneViewModel(app: Application) : AndroidViewModel(app) {
         starting = true
         // Whatever ends the wait, the volume is open now and needs no passphrase.
         place = Place.Locked(open = true)
+        var why: Exception? = null
         try {
             val end = SystemClock.elapsedRealtime() + START_LIMIT_MS
             while (SystemClock.elapsedRealtime() < end) {
-                if (io { account.placeOnceStarted() } != null) return load()
+                when (val start = io { account.start() }) {
+                    is Start.Done -> return load()
+                    is Start.Waiting -> why = start.why
+                }
                 delay(START_POLL_MS)
             }
-            problem = "The phone app hasn’t started within 10 minutes. Look at its deployment log in Coolify."
+            val lastAnswer = why?.let { " Last answer: ${problemText(it, BuildConfig.APP_ORIGIN)}" }.orEmpty()
+            problem = "The phone app hasn’t started within 10 minutes. Look at its deployment log in Coolify.$lastAnswer"
         } finally {
             starting = false
         }

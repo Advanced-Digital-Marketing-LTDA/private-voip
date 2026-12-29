@@ -27,7 +27,7 @@ const pushes = recordPushes();
 const sid = (n: number, prefix = "SM") => `${prefix}${n.toString(16).padStart(32, "0")}`;
 
 beforeAll(async () => {
-  ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init), mediaHost(), pushes));
+  ({ server, base } = await serveApp(pool, (url, init) => appTwilio(url, init), mediaHost(), { push: pushes }));
 });
 
 afterAll(async () => {

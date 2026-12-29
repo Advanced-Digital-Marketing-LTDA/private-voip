@@ -191,6 +191,11 @@ function outboundFiles(media: unknown): OutboundFile[] {
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
+function notCopied(err: unknown): never {
+  console.error(JSON.stringify({ event: "passkey_copy_failed", message: String(err) }));
+  throw new HttpError(500, "The passkey was added and can sign in, but it can't unlock the server until the app has restarted", "passkey_not_copied");
+}
+
 /**
  * `fetchFn` is how the app reaches Twilio's API; `host` holds files being sent until Twilio
  * fetches them; `push` tells subscribed devices that something arrived. `voice` holds the
@@ -288,12 +293,7 @@ export function createApp(
         const { response, label } = await body();
         const done = await finishRegistration(db, rp, cookies.get(FLOW_COOKIE), response, label);
         if (done === null) throw new HttpError(400, "The passkey couldn't be added; open a new enrollment link");
-        try {
-          await copyPasskeys();
-        } catch (err) {
-          console.error(JSON.stringify({ event: "passkey_copy_failed", message: String(err) }));
-          throw new HttpError(500, "The passkey was added and can sign in, but it can't unlock the server until the app has restarted", "passkey_not_copied");
-        }
+        await copyPasskeys().catch(notCopied);
         signedIn(res, done.sessionToken);
       },
     },

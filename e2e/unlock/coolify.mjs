@@ -15,7 +15,7 @@ createServer({ key: readFileSync(`${WORK}/key.pem`), cert: readFileSync(`${WORK}
     return existsSync(`${WORK}/refuse`) ? 503 : 200;
   };
   res.statusCode = status();
-  console.log(req.method, req.url, res.statusCode);
+  console.log("asked for a restart, answered", res.statusCode);
   if (res.statusCode === 200) spawn(docker, [...compose, "up", "-d", "--force-recreate", "app", "unlock"], { stdio: "inherit" });
   res.end("{}");
 }).listen(8443, "127.0.0.1");

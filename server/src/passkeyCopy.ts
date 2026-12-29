@@ -23,11 +23,14 @@ export async function copyPasskeys(db: pg.Pool, path: string): Promise<void> {
 
 export async function readPasskeyCopy(path: string): Promise<SavedPasskey[]> {
   const copy: unknown = JSON.parse(await readFile(path, "utf8"));
-  if (!Array.isArray(copy)) throw new Error("the passkey copy isn't a list");
-  return copy.map((p: Record<string, unknown> | null) => {
-    if (typeof p?.id !== "string" || typeof p.publicKey !== "string" || typeof p.counter !== "number" || !Array.isArray(p.transports)) {
-      throw new Error("the passkey copy has a malformed entry");
-    }
-    return { id: p.id, publicKey: new Uint8Array(Buffer.from(p.publicKey, "base64url")), counter: p.counter, transports: p.transports as string[] };
-  });
+  if (!Array.isArray(copy)) throw new TypeError("the passkey copy isn't a list");
+  if (!copy.every(isEntry)) throw new TypeError("the passkey copy has a malformed entry");
+  return copy.map((p) => ({ ...p, publicKey: new Uint8Array(Buffer.from(p.publicKey, "base64url")) }));
+}
+
+type Entry = Omit<SavedPasskey, "publicKey"> & { readonly publicKey: string };
+
+function isEntry(value: unknown): value is Entry {
+  const p = value as Partial<Entry> | null;
+  return [typeof p?.id === "string", typeof p?.publicKey === "string", typeof p?.counter === "number", Array.isArray(p?.transports)].every(Boolean);
 }

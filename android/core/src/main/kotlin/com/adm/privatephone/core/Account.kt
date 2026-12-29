@@ -47,14 +47,15 @@ class Account(private val api: ServerApi, device: KeyHolder, label: String) {
         }
     }
 
-    /** Where the phone stands once the phone app has started on the server; null while it hasn't. */
-    fun placeOnceStarted(): Place? = try {
-        place().takeIf { it !is Place.Locked }
+    /** Whether the phone app has started on the server, which it is starting. */
+    fun start(): Start = try {
+        val place = place()
+        if (place is Place.Locked) Start.Waiting(null) else Start.Done(place)
     } catch (e: UnreachableException) {
-        null
+        Start.Waiting(e)
     } catch (e: ApiException) {
         // While neither the app nor the unlock service runs, the proxy in front of them answers, in no one's words.
-        if (e.code == null && e.status in NOTHING_BEHIND_PROXY) null else throw e
+        if (e.code == null && e.status in NOTHING_BEHIND_PROXY) Start.Waiting(e) else throw e
     }
 
     /** Approves this phone with the recovery key, as typed; call place() after it. */
@@ -68,6 +69,14 @@ class Account(private val api: ServerApi, device: KeyHolder, label: String) {
             HttpURLConnection.HTTP_GATEWAY_TIMEOUT,
         )
     }
+}
+
+/** How far the phone app's start on the server is. */
+sealed interface Start {
+    class Done(val place: Place) : Start
+
+    /** `why` is what came back in the app's place; null when it was the unlock service. */
+    class Waiting(val why: Exception?) : Start
 }
 
 /** Any request can be the first to find the server locked; null if `e` says something else. */

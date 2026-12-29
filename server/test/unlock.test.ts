@@ -35,7 +35,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation((line: string) => {
     errors.push(JSON.parse(line));
   });
-  app = await serveApp(pool, () => Promise.reject(new Error("no Twilio here")), undefined, undefined, () => copyPasskeys(pool, file));
+  app = await serveApp(pool, () => Promise.reject(new Error("no Twilio here")), undefined, { copyPasskeys: () => copyPasskeys(pool, file) });
   closing.push(app.server);
   await admin.query("truncate app.passkeys, app.sessions, app.enrollment_tokens, app.auth_flows, app.used_login_challenges cascade");
 });
@@ -268,6 +268,14 @@ test("once the volume is open, the app can be started again with a passkey and n
   const locked = await serveUnlock(fakeHelper({ start: "locked" }).helper);
   const early = await signed(locked, passkey);
   assert.deepEqual(await (await post(locked, "/api/unlock/start", { response: early.response }, early.cookie)).json(), { state: "locked" });
+});
+
+test("other methods get the app's 503 too, and never the page", async () => {
+  const base = await serveUnlock(fakeHelper().helper);
+  for (const [method, path] of [["PUT", "/api/unlock"], ["DELETE", "/"], ["POST", "/twilio/sms"]] as const) {
+    const res = await fetch(base + path, { method, headers: { origin: ORIGIN, accept: "text/html" } });
+    assert.deepEqual([res.status, ((await res.json()) as any).code], [503, "locked"]);
+  }
 });
 
 test("everything the app would answer says that it's locked, as an error", async () => {

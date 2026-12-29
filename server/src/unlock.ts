@@ -27,36 +27,36 @@ const NO_ANSWER: Record<HelperCommand, string> = {
 
 const counted = (n: string, one: string, many: string): string => `${n} ${n === "1" ? one : many}`;
 
+/** The helper's refusals, which it answers as a word and a number. */
+const REFUSALS = new Map<string | undefined, (n: string) => HttpError>([
+  ["wrong", (left) => new HttpError(403, `Wrong passphrase. ${counted(left, "try", "tries")} left this hour.`, "wrong_passphrase")],
+  ["limited", (minutes) => new HttpError(429, `Too many wrong passphrases. Try again in ${counted(minutes, "minute", "minutes")}.`, "too_many_tries")],
+  ["refused", (status) => {
+    const why = status === "000" ? "Coolify couldn't be reached" : `Coolify answered ${status}`;
+    return new HttpError(502, `The server is unlocked, but the phone app wasn't started: ${why}.`, "start_refused");
+  }],
+]);
+
 /** What the helper's answer to "unlock" or "start" means; only its good answers return. */
 function outcome(command: "unlock" | "start", answer: string): Outcome {
   if (answer === "starting" || answer === (command === "unlock" ? "open" : "locked")) return answer;
   if (answer === "failed") {
     throw new HttpError(500, "The volume couldn't be opened, and it isn't the passphrase. Run deploy/luks/unlock.sh in a terminal to see why.", "unlock_failed");
   }
-  const [, word, value = ""] = /^(wrong|limited|refused) (\d+)$/.exec(answer) ?? [];
-  switch (word) {
-    case "wrong":
-      throw new HttpError(403, `Wrong passphrase. ${counted(value, "try", "tries")} left this hour.`, "wrong_passphrase");
-    case "limited":
-      throw new HttpError(429, `Too many wrong passphrases. Try again in ${counted(value, "minute", "minutes")}.`, "too_many_tries");
-    case "refused":
-      throw new HttpError(
-        502,
-        `The server is unlocked, but the phone app wasn't started: ${value === "000" ? "Coolify couldn't be reached" : `Coolify answered ${value}`}.`,
-        "start_refused",
-      );
-    default:
-      throw new Error(`unexpected answer from the unlock helper: ${JSON.stringify(answer)}`);
-  }
+  const [, word, n = ""] = /^([a-z]+) (\d+)$/.exec(answer) ?? [];
+  const refusal = REFUSALS.get(word);
+  if (refusal === undefined) throw new Error(`unexpected answer from the unlock helper: ${JSON.stringify(answer)}`);
+  throw refusal(n);
 }
 
 function checkedPassphrase(value: unknown): string {
   // The helper reads one line, and no terminal can type these characters either.
-  if (typeof value !== "string" || value === "" || /[\n\r\0]/.test(value) || Buffer.byteLength(value) > MAX_PASSPHRASE_BYTES) {
-    throw new HttpError(400, "Enter the passphrase, on one line");
-  }
+  const isLine = typeof value === "string" && /^[^\n\r\0]+$/.test(value);
+  if (!isLine || Buffer.byteLength(value) > MAX_PASSPHRASE_BYTES) throw new HttpError(400, "Enter the passphrase, on one line");
   return value;
 }
+
+type Route = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
 export function createUnlockApp(rp: RelyingParty, readPasskeys: () => Promise<SavedPasskey[]>, helper: Helper): Pick<App, "handle"> {
   /** Challenges already answered, until they would have expired. */
@@ -108,7 +108,7 @@ export function createUnlockApp(rp: RelyingParty, readPasskeys: () => Promise<Sa
 
   async function requirePasskey(req: IncomingMessage, response: unknown): Promise<void> {
     const saved = await passkeys();
-    const answer = await checkPasskeyAnswer(rp, parseCookies(req.headers.cookie).get(FLOW_COOKIE), response, async (id) => saved.find((p) => p.id === id));
+    const answer = await checkPasskeyAnswer(rp, parseCookies(req.headers.cookie).get(FLOW_COOKIE), response, (id) => saved.find((p) => p.id === id));
     for (const [challenge, expiresAt] of used) if (expiresAt <= Date.now()) used.delete(challenge);
     if (answer === null || used.has(answer.challenge)) throw new HttpError(403, "The passkey wasn't accepted; try again", "passkey_refused");
     used.set(answer.challenge, answer.expiresAt);
@@ -123,30 +123,44 @@ export function createUnlockApp(rp: RelyingParty, readPasskeys: () => Promise<Sa
     }
   }
 
-  async function post(path: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-    if (path !== "/api/unlock/options" && path !== "/api/unlock" && path !== "/api/unlock/start") return false;
-    // As in the app: a change must come from the app's own pages.
+  /** As in the app: a change must come from the app's own pages. */
+  const fromOwnPages = (route: Route): Route => (req, res) => {
     if (req.headers.origin !== rp.appOrigin) throw new HttpError(403, "request from another site");
-    if (path === "/api/unlock/options") {
+    return route(req, res);
+  };
+
+  const gets = new Map<string, Route>([
+    ["/.well-known/assetlinks.json", (_req, res) => json(res, 200, assetLinks(rp))],
+    ["/unlock.js", (_req, res) => send(res, 200, "text/javascript; charset=utf-8", UNLOCK_SCRIPT)],
+    ["/api/unlock", async (_req, res) => json(res, 200, { state: await volumeState() })],
+  ]);
+  const posts = new Map<string, Route>([
+    ["/api/unlock/options", fromOwnPages(async (_req, res) => {
       const { options, flowToken } = await askForPasskey(rp, await passkeys());
       json(res, 200, options, { "set-cookie": cookie(FLOW_COOKIE, flowToken, FLOW_TTL_MS) });
-      return true;
-    }
-    const body = await readJson(req);
-    const passphrase = path === "/api/unlock" ? checkedPassphrase(body.passphrase) : undefined;
-    await requirePasskey(req, body.response);
-    json(res, 200, { state: await run(passphrase === undefined ? "start" : "unlock", passphrase) });
-    return true;
-  }
+    })],
+    ["/api/unlock", fromOwnPages(async (req, res) => {
+      const body = await readJson(req);
+      const passphrase = checkedPassphrase(body.passphrase);
+      await requirePasskey(req, body.response);
+      json(res, 200, { state: await run("unlock", passphrase) });
+    })],
+    ["/api/unlock/start", fromOwnPages(async (req, res) => {
+      await requirePasskey(req, (await readJson(req)).response);
+      json(res, 200, { state: await run("start") });
+    })],
+  ]);
+  const routes = new Map([["GET", gets], ["POST", posts]]);
 
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = new URL(req.url ?? "/", "http://local").pathname;
-    if (req.method === "POST" && (await post(path, req, res))) return;
-    if (req.method === "GET") {
-      if (path === "/.well-known/assetlinks.json") return json(res, 200, assetLinks(rp));
-      if (path === "/unlock.js") return send(res, 200, "text/javascript; charset=utf-8", UNLOCK_SCRIPT);
-      if (path === "/api/unlock") return json(res, 200, { state: await volumeState() });
-      if ((req.headers.accept ?? "").includes("text/html")) return send(res, 503, "text/html; charset=utf-8", unlockPage);
+    const route = routes.get(req.method ?? "")?.get(new URL(req.url ?? "/", "http://local").pathname);
+    if (route !== undefined) {
+      await route(req, res);
+      return;
+    }
+    if (req.method === "GET" && (req.headers.accept ?? "").includes("text/html")) {
+      send(res, 503, "text/html; charset=utf-8", unlockPage);
+      return;
     }
     // Everything else is the app's, and must not look as if the app had answered.
     throw (await volumeState()) === "locked"

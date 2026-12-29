@@ -1,5 +1,6 @@
 package com.adm.privatephone
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +27,7 @@ import com.adm.privatephone.core.Place
 
 /** Everything before the history opens: unlocking the server, signing in and getting this phone approved. */
 @Composable
-fun AccountScreen(model: PhoneViewModel, place: Place?, onSignIn: () -> Unit, onUnlock: (passphrase: String) -> Unit, onStart: () -> Unit) {
+fun AccountScreen(model: PhoneViewModel, place: Place?, activity: ComponentActivity) {
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -36,19 +37,20 @@ fun AccountScreen(model: PhoneViewModel, place: Place?, onSignIn: () -> Unit, on
             null -> if (!model.working) Button(onClick = model::refresh) { Text(stringResource(R.string.try_again)) }
             is Place.SignedOut -> {
                 if (place.ended) Text(stringResource(R.string.session_ended))
-                Button(onClick = onSignIn, enabled = !model.working, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { model.signIn(activity) }, enabled = !model.working, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.sign_in))
                 }
             }
-            // While the phone app starts, Status says so and there's nothing to press.
             is Place.Locked -> when {
-                model.starting -> {}
+                model.starting -> {
+                    // Status says so, and there's nothing to press.
+                }
                 place.open -> {
                     Text(stringResource(R.string.app_not_running))
-                    Button(onClick = onStart, enabled = !model.working) { Text(stringResource(R.string.start_app)) }
+                    Button(onClick = { model.startApp(activity) }, enabled = !model.working) { Text(stringResource(R.string.start_app)) }
                     OutlinedButton(onClick = model::refresh, enabled = !model.working) { Text(stringResource(R.string.check_again)) }
                 }
-                else -> Locked(model, onUnlock)
+                else -> Locked(model, onUnlock = { model.unlock(activity, it) })
             }
             is Place.NotSetUp -> {
                 Text(stringResource(R.string.not_set_up))

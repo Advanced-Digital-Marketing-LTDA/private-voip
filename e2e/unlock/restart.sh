@@ -8,5 +8,5 @@ umount /srv/private-voip
 cryptsetup close private-voip
 rm -f /var/lib/private-voip-unlock/tries
 # As Coolify's nightly cleanup does to stopped containers.
-if [ "${1:-}" = cleaned ]; then docker rm "$UUID-app-1" "$UUID-postgres-1" "$UUID-migrate-1" "$UUID-volume-guard-1"; fi
+if [[ "${1:-}" = cleaned ]]; then docker rm "$UUID-app-1" "$UUID-postgres-1" "$UUID-migrate-1" "$UUID-volume-guard-1"; fi
 docker restart "$UUID-unlock-1"

@@ -83,13 +83,7 @@ private fun Phone(model: PhoneViewModel, activity: ComponentActivity) {
     val place = model.place
     val open = model.open
     when {
-        place !is Place.History -> AccountScreen(
-            model,
-            place,
-            onSignIn = { model.signIn(activity) },
-            onUnlock = { model.unlock(activity, it) },
-            onStart = { model.startApp(activity) },
-        )
+        place !is Place.History -> AccountScreen(model, place, activity)
         model.settingsOpen -> SettingsScreen(model, onTurnOn = { model.turnOnNotifications(activity) })
         model.dialing -> NewCallScreen(model)
         open == null -> ConversationList(model, place)

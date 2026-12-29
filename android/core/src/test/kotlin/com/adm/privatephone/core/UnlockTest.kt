@@ -38,7 +38,7 @@ class UnlockTest {
     /** As the app waits for the phone app to be back; fails rather than wait forever. */
     private fun Account.once(): Place {
         repeat(100) {
-            placeOnceStarted()?.let { return it }
+            (start() as? Start.Done)?.let { return it.place }
             Thread.sleep(100)
         }
         error("the phone app never came back")
@@ -56,7 +56,7 @@ class UnlockTest {
         assertEquals(Place.Locked(open = false), account.place())
         assertEquals(token, phone.session.token)
         assertTrue(phone.api.unlock(PASSPHRASE, answer(phone)))
-        assertNull(account.placeOnceStarted())
+        assertNull((account.start() as Start.Waiting).why)
         val history = account.once() as Place.History
         assertEquals("hello", history.conversations.single().texts.single().body)
     }
@@ -144,15 +144,18 @@ class UnlockTest {
     }
 
     @Test
-    fun `while the app starts, a proxy with nothing to pass requests to is waited out`() {
-        for (status in listOf(404, 502, 503, 504)) answering(status, "no available server") { assertNull(it.placeOnceStarted()) }
-        assertNull(Account(ServerApi("http://127.0.0.1:1", MemorySession("kept")), SoftKey(), "Test phone").placeOnceStarted())
+    fun `while the app starts, a proxy with nothing to pass requests to is waited out, keeping what it answered`() {
+        for (status in listOf(404, 502, 503, 504)) {
+            answering(status, "no available server") { assertEquals(status, ((it.start() as Start.Waiting).why as ApiException).status) }
+        }
+        val unreachable = Account(ServerApi("http://127.0.0.1:1", MemorySession("kept")), SoftKey(), "Test phone")
+        assertTrue((unreachable.start() as Start.Waiting).why is UnreachableException)
     }
 
     @Test
     fun `while the app starts, an error of the app itself is told at once`() {
-        answering(500, """{"error":"server error"}""") { account -> assertFails<ApiException>("server error") { account.placeOnceStarted() } }
-        answering(503, """{"error":"No helper.","code":"helper_unavailable"}""") { account -> assertFails<ApiException>("No helper.") { account.placeOnceStarted() } }
+        answering(500, """{"error":"server error"}""") { account -> assertFails<ApiException>("server error") { account.start() } }
+        answering(503, """{"error":"No helper.","code":"helper_unavailable"}""") { account -> assertFails<ApiException>("No helper.") { account.start() } }
     }
 
     @Test

@@ -301,7 +301,7 @@ export async function checkPasskeyAnswer(
   rp: RelyingParty,
   flowToken: unknown,
   response: unknown,
-  find: (id: string) => Promise<SavedPasskey | undefined>,
+  find: (id: string) => SavedPasskey | undefined | Promise<SavedPasskey | undefined>,
 ): Promise<{ id: string; newCounter: number; challenge: string; expiresAt: number } | null> {
   const flow = readLoginFlow(flowToken);
   if (flow === null) return null;

@@ -302,7 +302,7 @@ test("the phone is told at once when this server can't push to it through ntfy, 
     if (answer instanceof Error) throw answer;
     return new Response(null, { status: answer });
   });
-  const real = await serveApp(pool, NO_TWILIO, undefined, push);
+  const real = await serveApp(pool, NO_TWILIO, undefined, { push });
   try {
     const { api, id } = await deviceSession(true, real.base);
     const before = [{ endpoint: PHONE, device_id: id }];
