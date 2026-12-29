@@ -131,4 +131,6 @@ UNLOCK_PASSPHRASE='$PASSPHRASE'
 UNLOCK_CERT_SPKI=$(openssl x509 -in "$WORK/cert.pem" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)
 E2E_APP_CONTAINER=$UUID-app-1
 ENV
-chmod 644 e2e/unlock/.env
+# For whoever owns the checkout, who runs the test.
+chown --reference=e2e/unlock/setup.sh e2e/unlock/.env
+chmod 600 e2e/unlock/.env

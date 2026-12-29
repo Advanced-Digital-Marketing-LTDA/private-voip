@@ -94,9 +94,10 @@ export function createUnlockApp(rp: RelyingParty, readPasskeys: () => Promise<Sa
     try {
       saved = await readPasskeys();
     } catch (err) {
-      // No copy yet: the app hasn't started since the unlock service was added.
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.error(JSON.stringify({ event: "passkey_copy_unreadable", message: String(err) }));
+      // Missing until the app has started once with the unlock service there.
+      const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+      console.error(JSON.stringify({ event: missing ? "passkey_copy_missing" : "passkey_copy_unreadable", message: String(err) }));
+      if (!missing) {
         throw new HttpError(503, "The saved passkeys can't be read; the unlock container's log says why. Unlock with deploy/luks/unlock.sh in a terminal.", "passkeys_unreadable");
       }
     }

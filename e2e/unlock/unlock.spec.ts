@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { enroll, env, newDevice, type Device } from "../tests/device.js";
@@ -8,7 +9,7 @@ test.describe.configure({ mode: "serial" });
 const PASSPHRASE = env("UNLOCK_PASSPHRASE");
 const root = (...command: string[]) => execFileSync("/usr/bin/sudo", command, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 const restartServer = (...args: string[]) => root(fileURLToPath(new URL("restart.sh", import.meta.url)), ...args);
-const isMounted = () => root("sh", "-c", "mountpoint -q /srv/private-voip && echo yes || echo no").trim() === "yes";
+const isMounted = () => readFileSync("/proc/mounts", "utf8").includes(" /srv/private-voip ");
 
 let phone: Device;
 
@@ -104,6 +105,15 @@ test("an app that hasn't started within 10 minutes can be started again", async 
   await expect(page.locator("#status")).toContainText("hasn't started within 10 minutes");
   await expect(page.locator("#start-go")).toBeEnabled();
   await page.unroute("**/api/unlock");
+});
+
+test("the passphrase leaves the screen even if the passkey is never asked for", async () => {
+  const { page } = phone;
+  await openLocked(page);
+  await page.route("**/api/unlock/options", (route) => route.fulfill({ status: 503, json: { error: "No passkeys." } }), { times: 1 });
+  await unlockWith(page, "typed");
+  await expect(page.locator("#status")).toContainText("No passkeys.");
+  await expect(page.locator("#passphrase")).toHaveValue("");
 });
 
 test("the passphrase is in none of the logs", async () => {

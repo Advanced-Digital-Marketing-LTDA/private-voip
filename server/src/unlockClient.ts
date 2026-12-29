@@ -63,10 +63,10 @@ ${PASSKEY_HELPERS}
 
   async function unlock() {
     const passphrase = $("passphrase").value;
+    // Emptied at once, so the passphrase doesn't stay on the screen whatever happens next.
+    $("passphrase").value = "";
     const response = await askPasskey();
     show("Unlocking...");
-    // The field is emptied whatever comes back, so the passphrase doesn't stay on the screen.
-    $("passphrase").value = "";
     starting((await post("/api/unlock", { passphrase, response })).state);
   }
 

@@ -5,8 +5,18 @@ import type { SavedPasskey } from "./auth.js";
 // The database is on the encrypted volume, so the unlock service checks passkeys against
 // this copy. It holds public keys only: they check a passkey's answer and can't make one.
 
+let last: Promise<unknown> = Promise.resolve();
+
+/** Copies one after another, so passkeys added at the same time can't undo each other's copy. */
+export function copyPasskeys(db: pg.Pool, path: string): Promise<void> {
+  const copied = last.then(() => replaceCopy(db, path));
+  // Its caller is told of a failure; the next copy starts either way.
+  last = copied.catch(() => undefined);
+  return copied;
+}
+
 /** Replaces the copy whole, so a reader never sees half of one. */
-export async function copyPasskeys(db: pg.Pool, path: string): Promise<void> {
+async function replaceCopy(db: pg.Pool, path: string): Promise<void> {
   const saved = await db.query<{ id: string; public_key: Buffer; counter: string; transports: string[] }>(
     "select id, public_key, counter, transports from passkeys",
   );

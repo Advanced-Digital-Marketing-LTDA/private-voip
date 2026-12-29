@@ -129,6 +129,23 @@ test("each of several saved passkeys unlocks", async () => {
   }
 });
 
+test("passkeys added at the same time are all in the copy, whichever copy finishes last", async () => {
+  const added = [1, 2, 3, 4].map(async () => {
+    const passkey = await enrolled();
+    await copyPasskeys(pool, file);
+    return passkey.id;
+  });
+  const ids = await Promise.all(added);
+  assert.deepEqual((await readPasskeyCopy(file)).map((p) => p.id).sort(), ids.sort());
+});
+
+test("a copy that failed doesn't stop the next one", async () => {
+  const passkey = await enrolled();
+  await assert.rejects(copyPasskeys(pool, join(file, "not-a-folder")));
+  await copyPasskeys(pool, file);
+  assert.deepEqual((await readPasskeyCopy(file)).map((p) => p.id), [passkey.id]);
+});
+
 test("without a valid passkey answer the passphrase never reaches the server's helper", async () => {
   const passkey = await enrolled();
   await copyPasskeys(pool, file);
@@ -359,9 +376,11 @@ test("with no copied passkeys there is no question to answer, and that is said",
   const missing = await post(base, "/api/unlock/options", {});
   assert.deepEqual([missing.status, ((await missing.json()) as any).code], [503, "no_passkeys"]);
   await copyPasskeys(pool, file);
+  assert.deepEqual(errors.map((e) => e.event), ["passkey_copy_missing"]);
+  assert.match(String(errors[0]?.message), /passkeys\.json/);
   const empty = await post(base, "/api/unlock/options", {});
   assert.deepEqual([empty.status, ((await empty.json()) as any).code], [503, "no_passkeys"]);
-  assert.deepEqual(errors, []);
+  assert.equal(errors.length, 1);
 });
 
 test("a copy of the passkeys that can't be read is said to be that, not a missing passkey", async () => {

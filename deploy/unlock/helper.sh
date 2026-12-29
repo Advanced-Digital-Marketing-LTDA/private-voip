@@ -54,7 +54,7 @@ unlock() {
     echo "limited $(((oldest + WINDOW - now + 59) / 60))"
     return
   fi
-  # Counted before it's tried, so a try that is cut short still counts.
+  # Counted before it's tried, so it still counts if this script is stopped before the answer.
   echo "$now" >> "$TRIES"
   status=0
   sh "$UNLOCK_SH" >&2 || status=$?
@@ -64,7 +64,7 @@ unlock() {
     return
   fi
   if [ "$status" != 0 ] || ! is_open; then
-    # Not the passphrase, so not a wrong try.
+    # unlock.sh failed without judging the passphrase, so nothing was learned about it.
     sed -i '$d' "$TRIES"
     echo "unlock.sh ended with status $status" >&2
     echo failed

@@ -89,6 +89,9 @@ test("a wrong passphrase stops counting after an hour, and an unlock forgets the
   assert.equal((await s.ask("unlock\nnope\n")).out, "wrong 1\n");
   await writeFile(s.tries, [now - 3000, now - 40, now - 30, now - 20, now - 10].join("\n") + "\n");
   assert.equal((await s.ask("unlock\nnope\n")).out, "limited 10\n");
+  // Under a minute is still a minute to wait, not none.
+  await writeFile(s.tries, [now - 3570, now - 40, now - 30, now - 20, now - 10].join("\n") + "\n");
+  assert.equal((await s.ask("unlock\nnope\n")).out, "limited 1\n");
   await writeFile(s.tries, [now - 40, now - 30, now - 20, now - 10].join("\n") + "\n");
   assert.equal((await s.ask("unlock\nright  one \\n\n")).out, "starting\n");
   assert.equal(existsSync(s.tries), false);
