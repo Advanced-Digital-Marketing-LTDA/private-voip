@@ -7,6 +7,9 @@ sealed interface Place {
     /** `ended`: this phone was signed in until now. */
     data class SignedOut(val ended: Boolean) : Place
 
+    /** The server restarted, and the app behind it isn't back: it needs the passphrase, or, once `open`, only a start. */
+    data class Locked(val open: Boolean) : Place
+
     /** `passkey` is the name of the one this session signed in with. */
     sealed interface SignedIn : Place {
         val passkey: String
@@ -34,8 +37,8 @@ class Account(private val api: ServerApi, device: KeyHolder, label: String) {
         val passkey = try {
             api.passkey()
         } catch (e: ApiException) {
-            if (e.status != HttpURLConnection.HTTP_UNAUTHORIZED) throw e
-            return Place.SignedOut(ended)
+            if (e.status == HttpURLConnection.HTTP_UNAUTHORIZED) return Place.SignedOut(ended)
+            return lockedPlace(e) ?: throw e
         }
         return when (val standing = steps.standing()) {
             Standing.NotSetUp -> Place.NotSetUp(passkey)
@@ -44,8 +47,44 @@ class Account(private val api: ServerApi, device: KeyHolder, label: String) {
         }
     }
 
+    /** Whether the phone app has started on the server, which it is starting. */
+    fun start(): Start = try {
+        val place = place()
+        if (place is Place.Locked) Start.Waiting(null) else Start.Done(place)
+    } catch (e: UnreachableException) {
+        Start.Waiting(e)
+    } catch (e: ApiException) {
+        // While neither the app nor the unlock service runs, the proxy in front of them answers, in no one's words.
+        if (e.code == null && e.status in NOTHING_BEHIND_PROXY) Start.Waiting(e) else throw e
+    }
+
     /** Approves this phone with the recovery key, as typed; call place() after it. */
     fun recover(waiting: Place.Waiting, typed: String) = steps.recover(waiting.pending, typed)
+
+    private companion object {
+        val NOTHING_BEHIND_PROXY = setOf(
+            HttpURLConnection.HTTP_NOT_FOUND,
+            HttpURLConnection.HTTP_BAD_GATEWAY,
+            HttpURLConnection.HTTP_UNAVAILABLE,
+            HttpURLConnection.HTTP_GATEWAY_TIMEOUT,
+        )
+    }
+}
+
+/** How far the phone app's start on the server is. */
+sealed interface Start {
+    class Done(val place: Place) : Start
+
+    /** `why` is what came back in the app's place; null when it was the unlock service. */
+    class Waiting(val why: Exception?) : Start
+}
+
+/** Any request can be the first to find the server locked; null if `e` says something else. */
+fun lockedPlace(e: Exception): Place.Locked? = when {
+    e !is ApiException || e.status != HttpURLConnection.HTTP_UNAVAILABLE -> null
+    e.code == LOCKED -> Place.Locked(open = false)
+    e.code == NOT_RUNNING -> Place.Locked(open = true)
+    else -> null
 }
 
 /** What the screen says about a step that failed. */

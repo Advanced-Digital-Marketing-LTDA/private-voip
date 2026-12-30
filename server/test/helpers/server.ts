@@ -26,10 +26,10 @@ export async function serveApp(
   pool: pg.Pool,
   twilioFetch: Fetch,
   host: MediaHost = mediaHost(),
-  push: Pusher = recordPushes(),
+  { push = recordPushes(), copyPasskeys = async () => {} }: { push?: Pusher; copyPasskeys?: () => Promise<void> } = {},
 ): Promise<{ app: App; server: Server; base: string; host: MediaHost }> {
   await migrate(env("TEST_OWNER_URL"));
-  const app = createApp(pool, RP, TWILIO, twilioFetch, host, push, { config: VOICE, sdk: "/* voice sdk */" });
+  const app = createApp(pool, RP, TWILIO, twilioFetch, host, push, { config: VOICE, sdk: "/* voice sdk */" }, copyPasskeys);
   const server = createServer((req, res) => app.handle(req, res));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

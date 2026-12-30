@@ -260,22 +260,69 @@ export async function finishRegistration(
   }
 }
 
+export interface SavedPasskey {
+  readonly id: string;
+  readonly publicKey: Uint8Array<ArrayBuffer>;
+  readonly counter: number;
+  readonly transports: string[];
+}
+
 export async function startLogin(
   db: pg.Pool,
   rp: RelyingParty,
 ): Promise<{ flowToken: string; options: PublicKeyCredentialRequestOptionsJSON }> {
+  const saved = await db.query<{ id: string; transports: string[] }>("select id, transports from passkeys");
+  return askForPasskey(rp, saved.rows);
+}
+
+/** The question a passkey signs, with nothing stored: its cookie is signed instead. */
+export async function askForPasskey(
+  rp: RelyingParty,
+  saved: readonly Pick<SavedPasskey, "id" | "transports">[],
+): Promise<{ flowToken: string; options: PublicKeyCredentialRequestOptionsJSON }> {
   // Names the saved passkeys: Proton Pass on Android (GrapheneOS, Vanadium) didn't answer
   // a sign-in that left the list empty. The ids are random handles that can't sign in.
-  const saved = await db.query<{ id: string; transports: string[] }>("select id, transports from passkeys");
   // Asks with "preferred", as webauthn.io does: Proton Pass on Android shows the passkey but
   // never answers a "required" sign-in. finishLogin still refuses an answer without verification.
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
     userVerification: "preferred",
     timeout: FLOW_TTL_MS,
-    allowCredentials: saved.rows.map((r) => ({ id: r.id, transports: r.transports })),
+    allowCredentials: saved.map((r) => ({ id: r.id, transports: r.transports })),
   });
   return { flowToken: signLoginFlow(options.challenge), options };
+}
+
+/**
+ * Checks a passkey's answer to askForPasskey. The caller must still make sure that the
+ * challenge is used once.
+ */
+export async function checkPasskeyAnswer(
+  rp: RelyingParty,
+  flowToken: unknown,
+  response: unknown,
+  find: (id: string) => SavedPasskey | undefined | Promise<SavedPasskey | undefined>,
+): Promise<{ id: string; newCounter: number; challenge: string; expiresAt: number } | null> {
+  const flow = readLoginFlow(flowToken);
+  if (flow === null) return null;
+  const id = (response as { id?: unknown } | null | undefined)?.id;
+  if (typeof id !== "string") return rejected("login", "no credential id");
+  const passkey = await find(id);
+  if (passkey === undefined) return rejected("login", "unknown passkey");
+  try {
+    const result = await verifyAuthenticationResponse({
+      response: response as AuthenticationResponseJSON,
+      expectedChallenge: flow.challenge,
+      expectedOrigin: [rp.appOrigin, androidOrigin(rp)],
+      expectedRPID: rp.rpID,
+      credential: passkey,
+      requireUserVerification: true,
+    });
+    if (!result.verified) return rejected("login", "not verified");
+    return { id, newCounter: result.authenticationInfo.newCounter, ...flow };
+  } catch (err) {
+    return rejected("login", err);
+  }
 }
 
 export async function finishLogin(
@@ -284,41 +331,25 @@ export async function finishLogin(
   flowToken: unknown,
   response: unknown,
 ): Promise<{ sessionToken: string } | null> {
-  const flow = readLoginFlow(flowToken);
-  if (flow === null) return null;
-  const id = (response as { id?: unknown } | null)?.id;
-  if (typeof id !== "string") return rejected("login", "no credential id");
-  const found = await db.query<{ public_key: Buffer; counter: string; transports: string[] }>(
-    "select public_key, counter, transports from passkeys where id = $1",
-    [id],
-  );
-  const passkey = found.rows[0];
-  if (passkey === undefined) return rejected("login", "unknown passkey");
-  let newCounter: number;
-  try {
-    const result = await verifyAuthenticationResponse({
-      response: response as AuthenticationResponseJSON,
-      expectedChallenge: flow.challenge,
-      expectedOrigin: [rp.appOrigin, androidOrigin(rp)],
-      expectedRPID: rp.rpID,
-      credential: { id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports },
-      requireUserVerification: true,
-    });
-    if (!result.verified) return rejected("login", "not verified");
-    newCounter = result.authenticationInfo.newCounter;
-  } catch (err) {
-    return rejected("login", err);
-  }
+  const answer = await checkPasskeyAnswer(rp, flowToken, response, async (id) => {
+    const found = await db.query<{ public_key: Buffer; counter: string; transports: string[] }>(
+      "select public_key, counter, transports from passkeys where id = $1",
+      [id],
+    );
+    const p = found.rows[0];
+    return p && { id, publicKey: new Uint8Array(p.public_key), counter: Number(p.counter), transports: p.transports };
+  });
+  if (answer === null) return null;
   // A signed answer counts once: its challenge is recorded until the flow would have expired.
   await db.query("delete from used_login_challenges where expires_at <= now()");
   const fresh = await db.query(
     "insert into used_login_challenges (challenge_hash, expires_at) values ($1, to_timestamp($2 / 1000.0)) on conflict do nothing",
-    [createHash("sha256").update(flow.challenge).digest(), flow.expiresAt],
+    [createHash("sha256").update(answer.challenge).digest(), answer.expiresAt],
   );
   if (fresh.rowCount === 0) return rejected("login", "answer already used");
   // greatest(): overlapping sign-ins can't move the counter backwards.
-  await db.query("update passkeys set counter = greatest(counter, $2), last_used_at = now() where id = $1", [id, newCounter]);
-  return { sessionToken: await createSession(db, id) };
+  await db.query("update passkeys set counter = greatest(counter, $2), last_used_at = now() where id = $1", [answer.id, answer.newCounter]);
+  return { sessionToken: await createSession(db, answer.id) };
 }
 
 export async function findSession(db: pg.Pool, sessionToken: unknown): Promise<Session | null> {

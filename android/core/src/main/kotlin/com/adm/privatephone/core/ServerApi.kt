@@ -17,6 +17,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
+/** The unlock service's codes for what it answers in the app's place (server/src/unlock.ts). */
+internal const val LOCKED = "locked"
+internal const val NOT_RUNNING = "not_running"
+
 /** The server's answer when it refuses a request; the message and code are the server's own. */
 class ApiException(val status: Int, message: String, val code: String? = null, cause: Throwable? = null) : Exception(message, cause)
 
@@ -72,6 +76,21 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
     fun login(responseJson: String) {
         post("/api/auth/login/verify", buildJsonObject { put("response", Json.parseToJsonElement(responseJson)) })
     }
+
+    /** The WebAuthn request to unlock the server or start its app, as loginOptions(). */
+    fun unlockOptions(): String = post("/api/unlock/options", JsonObject(emptyMap())) { it.toString() }
+
+    /** Unlocks the server's encrypted volume; whether the phone app is starting now. */
+    fun unlock(passphrase: String, responseJson: String): Boolean = start("/api/unlock", buildJsonObject {
+        put("passphrase", passphrase)
+        put("response", Json.parseToJsonElement(responseJson))
+    })
+
+    /** Starts the phone app on a server that is unlocked already; whether it's starting now. */
+    fun startApp(responseJson: String): Boolean =
+        start("/api/unlock/start", buildJsonObject { put("response", Json.parseToJsonElement(responseJson)) })
+
+    private fun start(path: String, request: JsonObject): Boolean = post(path, request, UNLOCK_TIMEOUT_MS) { it.text("state") == "starting" }
 
     /** The name of the passkey this session signed in with. */
     fun passkey(): String = get("/api/session") { it.text("passkey") }
@@ -162,9 +181,15 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
             throw UnconfirmedException(e)
         } catch (e: ApiException) {
             // The server can fail after Twilio has taken the text, and so can a proxy in front of it.
-            if (e.status in REFUSED || e.code == NOT_SENT) throw e
+            if (wasNotSent(e)) throw e
             throw UnconfirmedException(e)
         }
+    }
+
+    private fun wasNotSent(e: ApiException) = when {
+        e.status in REFUSED -> true
+        e.code == NOT_SENT -> true
+        else -> lockedPlace(e) != null
     }
 
     /** Where pushes for this device go, and the keys that encrypt them. */
@@ -282,6 +307,9 @@ class ServerApi(internal val origin: String, private val session: SessionStore) 
         const val FLOW_COOKIE = "__Host-auth-flow"
         const val TIMEOUT_MS = 15_000
         const val SEND_TIMEOUT_MS = 60_000
+
+        /** Longer than the server itself waits for the volume and Coolify (server/src/bin/unlock.ts). */
+        const val UNLOCK_TIMEOUT_MS = 130_000
 
         /** The server's code for a file it doesn't have (GET /api/media in server/src/app.ts). */
         const val NOT_STORED_YET = "not_stored_yet"

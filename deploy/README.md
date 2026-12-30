@@ -7,10 +7,11 @@ The phone app runs as one Coolify Docker Compose resource on the Contabo server:
 | `app` | Node server (`server/`). Before it starts it runs the startup check below; it serves the web app (passkey sign-in, device keys, texts) and `GET /healthz`. |
 | `postgres` | Postgres 18.7 with the roles from `deploy/postgres/10-roles.sh`. Internal network only, no published port. |
 | `ntfy` | Private push server for the phone. It isn't on the encrypted volume, so it can send the unlock reminder while the volume is locked. It keeps messages in memory only (24 hours, for a phone that is offline); its disk holds only the user list. |
+| `unlock` | The unlock screen. It answers at the app's own address while `app` isn't running, asks for the volume's passphrase and a passkey, and hands them to the unlock helper on the server (below). It isn't on the encrypted volume and has no database, secret or Docker access. |
 | `volume-guard` | Exits with an error if the encrypted volume isn't mounted, so `postgres` never starts on the plain disk. |
 | `checks` | Its image build runs the config check; Coolify's deploy fails if the check fails. |
 
-Nothing in this stack touches other apps on the server: no host ports, no shared networks, no changes to Traefik beyond the two domains Coolify adds for this resource.
+Nothing in this stack touches other apps on the server: no host ports, no shared networks, no changes to Traefik beyond the two domains Coolify adds for this resource and a second, lower-priority route for the app's own domain, which leads to `unlock`.
 
 ## The three database checks
 
@@ -32,7 +33,9 @@ The roles are created once, the first time Postgres starts on an empty volume.
 
 An encrypted file, `/var/lib/private-voip/volume.luks` (LUKS2), opened as `/dev/mapper/private-voip` and mounted on `/srv/private-voip`. It's a file, not a partition, so no disk gets formatted. While it's closed, `/srv/private-voip` is an empty immutable folder, so Docker can't write data to the plain disk there.
 
-The passphrase isn't stored on the server. After every server restart, unlock it and restart the app:
+The passphrase isn't stored on the server. After every server restart, open the app, in the browser or on the phone: it says that the server is locked. Paste the passphrase, press **Unlock** and confirm with your passkey. The volume opens, Coolify starts the app's containers, and the screen turns into the app when they're up.
+
+In a terminal it works too. Then restart the app in Coolify, or press **Start the phone app** on the unlock screen:
 
 ```sh
 sh deploy/luks/unlock.sh
@@ -68,7 +71,35 @@ docker run --rm -it binwiederhier/ntfy:v2.39.0 user hash   # paste it; put the h
 
 On the phone, in the ntfy app, subscribe to topic `unlock` on `https://NTFY_HOST` with the `phone` user.
 
-Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sbin/private-voip-unlock-reminder` sends a reminder now.
+It sends nothing until the unlock helper below is installed too: the push links to the app, and that install saves the app's address.
+
+### Unlock helper (deploy/unlock)
+
+A systemd socket, `/var/lib/private-voip-unlock/socket`, which only the `unlock` container's user can open. Each connection starts `helper.sh` as root, which can do three things: say whether the volume is open, run a copy of `deploy/luks/unlock.sh` with the passphrase on its standard input, and ask Coolify to restart this one app. Five wrong passphrases in an hour stop the sixth until the hour is over; `unlock.sh` in a terminal has no limit.
+
+- The passphrase goes from the app over HTTPS to `unlock`, through the socket, to `cryptsetup`. It's never in a file, a log, a command line or an address.
+- `unlock` passes a passphrase on only with a fresh answer from one of your passkeys. It checks that against a copy of their public keys (volume `unlock-passkeys`), which the app writes when it starts and when you add a passkey. Public keys can't sign in.
+- `/etc/private-voip/unlock.env` (root only) holds the app's address, Coolify's address, the resource's UUID and the Coolify token.
+
+Install it after the reminder, before the deploy that adds `unlock`:
+
+1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`.
+2. Coolify → Keys & Tokens → new token with **deploy** only, limited to this resource.
+3. On the server, as root, in this repo:
+
+   ```sh
+   sh deploy/unlock/install.sh https://APP_HOST https://COOLIFY_HOST RESOURCE_UUID    # asks for the token, hidden
+   ```
+
+4. Deploy, then check it. This changes nothing, and prints `ready: …` or what to fix:
+
+   ```sh
+   sh deploy/unlock/check.sh
+   ```
+
+5. Test the reminder: `MOUNT=/nonexistent /usr/local/sbin/private-voip-unlock-reminder` sends one now.
+
+To see what the helper did: `journalctl -u 'private-voip-unlock*'`.
 
 ## Coolify
 
@@ -83,6 +114,7 @@ Once the Coolify resource is running, test it: `MOUNT=/nonexistent /usr/local/sb
    | `VOIP_APP_PASSWORD` | new password (hex only: it goes into a URL) |
    | `NTFY_BASE_URL` | `https://NTFY_HOST` |
    | `APP_ORIGIN` | `https://APP_HOST` (passkeys are tied to it, so changing it later means adding passkeys again) |
+   | `APP_HOST` | the same address without `https://`, for the unlock screen's route |
    | `NTFY_SERVER_HASH` / `NTFY_PHONE_HASH` / `NTFY_REMINDER_HASH` | bcrypt hashes from `docker run --rm -it binwiederhier/ntfy:v2.39.0 user hash`. With **Literal** on in Coolify, paste the hash as it is; with it off, write each `$` as `$$`. `ntfy` doesn't start if any of the three isn't a valid hash; with a valid hash of another password it starts and refuses the login |
 
 4. Settings → API: turn on API access. Keys & Tokens → new token with **read** and **deploy** only, limited to this resource.

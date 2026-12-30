@@ -1,5 +1,6 @@
 package com.adm.privatephone
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,12 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.adm.privatephone.core.Place
 
-/** Everything before the history opens: signing in and getting this phone approved. */
+/** Everything before the history opens: unlocking the server, signing in and getting this phone approved. */
 @Composable
-fun AccountScreen(model: PhoneViewModel, place: Place?, onSignIn: () -> Unit) {
+fun AccountScreen(model: PhoneViewModel, place: Place?, activity: ComponentActivity) {
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -35,9 +37,20 @@ fun AccountScreen(model: PhoneViewModel, place: Place?, onSignIn: () -> Unit) {
             null -> if (!model.working) Button(onClick = model::refresh) { Text(stringResource(R.string.try_again)) }
             is Place.SignedOut -> {
                 if (place.ended) Text(stringResource(R.string.session_ended))
-                Button(onClick = onSignIn, enabled = !model.working, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { model.signIn(activity) }, enabled = !model.working, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.sign_in))
                 }
+            }
+            is Place.Locked -> when {
+                model.starting -> {
+                    // Status says so, and there's nothing to press.
+                }
+                place.open -> {
+                    Text(stringResource(R.string.app_not_running))
+                    Button(onClick = { model.startApp(activity) }, enabled = !model.working) { Text(stringResource(R.string.start_app)) }
+                    OutlinedButton(onClick = model::refresh, enabled = !model.working) { Text(stringResource(R.string.check_again)) }
+                }
+                else -> Locked(model, onUnlock = { model.unlock(activity, it) })
             }
             is Place.NotSetUp -> {
                 Text(stringResource(R.string.not_set_up))
@@ -51,6 +64,32 @@ fun AccountScreen(model: PhoneViewModel, place: Place?, onSignIn: () -> Unit) {
             is Place.History -> error("the history has its own screens")
         }
         Status(model)
+    }
+}
+
+@Composable
+private fun Locked(model: PhoneViewModel, onUnlock: (passphrase: String) -> Unit) {
+    // Not rememberSaveable: Android would write the passphrase to its saved state.
+    var passphrase by remember { mutableStateOf("") }
+    Text(stringResource(R.string.server_locked))
+    OutlinedTextField(
+        value = passphrase,
+        onValueChange = { passphrase = it },
+        label = { Text(stringResource(R.string.passphrase)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        // Keeps the passphrase out of the keyboard's suggestions.
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = {
+            onUnlock(passphrase)
+            passphrase = ""
+        },
+        enabled = !model.working && passphrase.isNotEmpty(),
+    ) {
+        Text(stringResource(R.string.unlock))
     }
 }
 

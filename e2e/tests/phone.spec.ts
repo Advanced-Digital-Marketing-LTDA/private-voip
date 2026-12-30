@@ -1,5 +1,6 @@
 import { expect, test, type Route } from "@playwright/test";
-import { ACCOUNT_SID, ANDROID_CERT, enroll, FAKE_PUSH_SERVICE, newDevice, PHONE_NUMBER, signedPost, type Device } from "./app.js";
+import { ACCOUNT_SID, ANDROID_CERT, FAKE_PUSH_SERVICE, PHONE_NUMBER, signedPost } from "./app.js";
+import { enroll, newDevice, type Device } from "./device.js";
 
 // One account, used by every step in order: the first device sets up encryption, the
 // others are approved by it or by the recovery key.
@@ -241,4 +242,42 @@ test("the page shows who is calling, and answers, hangs up and declines there", 
   await expect.poll(async () => (await (await page.request.get(`/api/calls?id=${id}`)).json()).ringing).toBe(false);
   await expect(page.locator("#call-form")).toBeVisible();
   await page.unroute("**/voice-sdk.js");
+});
+
+test("an open page loads again, to show the unlock screen, as soon as any request finds the server locked", async () => {
+  const { page } = first;
+  let loads = 0;
+  page.on("load", () => loads++);
+  const answerOnce = (path: string, code: string) => page.route(path, (route) => route.fulfill({ status: 503, json: { error: "Locked.", code } }), { times: 1 });
+  const ready = () => expect(page.locator("#push-on")).toBeVisible();
+  // These are asked as the page opens, so it opens twice.
+  for (const path of ["**/api/keys", "**/api/messages*", "**/api/voice/token"]) {
+    for (const [code, expected] of [["locked", 2], ["not_running", 2], ["another_reason", 1]] as const) {
+      loads = 0;
+      const answered = page.waitForResponse((r) => r.status() === 503);
+      await answerOnce(path, code);
+      await page.reload();
+      await answered;
+      await expect.poll(() => loads, { message: `${path} ${code}` }).toBe(expected);
+      await page.reload();
+      await ready();
+    }
+  }
+  // Unless that would throw away a text being written: then the error says why it wasn't sent.
+  loads = 0;
+  await page.locator("#send-to").fill(SENDER);
+  await page.locator("#send-body").fill("a long text");
+  await answerOnce("**/api/messages/send", "not_running");
+  await page.locator("#send-go").click();
+  await expect(page.locator("#messages-status")).toContainText("Locked.");
+  await expect(page.locator("#send-body")).toHaveValue("a long text");
+  expect(loads).toBe(0);
+  await page.locator("#send-body").fill("");
+  for (const path of ["**/api/push/key", "**/api/push/subscribe"]) {
+    loads = 0;
+    await answerOnce(path, "locked");
+    await page.locator("#push-on").click();
+    await expect.poll(() => loads, { message: path }).toBe(1);
+    await ready();
+  }
 });

@@ -31,3 +31,4 @@ systemctl daemon-reload
 systemctl enable --now unlock-reminder.timer
 
 echo "installed. Next: hash the password in $ENV_FILE for Coolify's NTFY_REMINDER_HASH (see deploy/README.md)."
+[ -f /etc/private-voip/unlock.env ] || echo "The reminder can't be sent until deploy/unlock/install.sh has run: it links to the app."

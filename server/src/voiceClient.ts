@@ -5,11 +5,13 @@
 // sends Twilio nothing beyond the call itself. The SDK fetches its ring and keypad
 // sounds from Twilio's sdk.twilio.com.
 
+import { LOCKED_CHECK } from "./pages.js";
+
 export const VOICE_SCRIPT = String.raw`"use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("call-status").textContent = text; };
-  const E164 = /^\+[1-9]\d{6,14}$/;
+${LOCKED_CHECK}  const E164 = /^\+[1-9]\d{6,14}$/;
   let device = null;
   let call = null;
   // Hang up pressed while an outgoing call was still being set up.
@@ -18,6 +20,7 @@ export const VOICE_SCRIPT = String.raw`"use strict";
   async function token() {
     const res = await fetch("/api/voice/token", { credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
+    leaveIfLocked(res, data);
     if (!res.ok) throw Object.assign(new Error(data.error ?? "Request failed (" + res.status + ")"), { status: res.status });
     return data.token;
   }

@@ -20,7 +20,7 @@ let server: Server;
 let base: string;
 
 beforeAll(async () => {
-  ({ server, base } = await serveApp(pool, twilioCalls, undefined, pushes));
+  ({ server, base } = await serveApp(pool, twilioCalls, undefined, { push: pushes }));
 });
 
 afterAll(async () => {

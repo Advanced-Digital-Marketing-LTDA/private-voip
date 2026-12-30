@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
 import pg from "pg";
+import { readPasskeyCopy } from "../src/passkeyCopy.js";
 import { APP_CERT, NTFY } from "./helpers/server.js";
 import { TWILIO, VOICE } from "./helpers/twilio.js";
 
@@ -64,6 +65,7 @@ async function startApp(port: number): Promise<ChildProcess> {
       TWILIO_VOICE_KEY_SID: VOICE.keySid,
       TWILIO_VOICE_KEY_SECRET_FILE: join(secrets, "voice"),
       TWILIO_TWIML_APP_SID: VOICE.twimlAppSid,
+      UNLOCK_PASSKEYS_FILE: join(secrets, "passkeys.json"),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -84,9 +86,16 @@ afterAll(() => {
   rmSync(secrets, { recursive: true, force: true });
 });
 
-test("the app keeps running and recovers when the database drops an idle connection", async () => {
+test("the app copies the saved passkeys when it starts, keeps running and recovers when the database drops an idle connection", async () => {
+  // Added before this version of the app ran, so only its start can copy it for the unlock service.
+  const passkey = { id: `start-${Date.now()}`, publicKey: new Uint8Array([1, 2, 3]), counter: 7, transports: ["internal"] };
+  const saved = new pg.Client({ connectionString: adminUrl });
+  await saved.connect();
+  await saved.query("insert into app.passkeys (id, public_key, counter, transports, label) values ($1, $2, $3, $4, 'old')", [passkey.id, Buffer.from(passkey.publicKey), passkey.counter, passkey.transports]);
+  await saved.end();
   const port = await freePort();
   app = await startApp(port);
+  assert.deepEqual((await readPasskeyCopy(join(secrets, "passkeys.json"))).find((p) => p.id === passkey.id), passkey);
   const health = `http://127.0.0.1:${port}/healthz`;
   assert.equal((await fetch(health)).status, 200);
 

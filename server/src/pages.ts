@@ -8,7 +8,7 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function page(name: string, title: string, body: string, scripts: readonly string[] = ["/auth.js"]): string {
+export function page(name: string, title: string, body: string, scripts: readonly string[] = ["/auth.js"]): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -122,11 +122,21 @@ export const UNAUTHORIZED_PAGE = `<!doctype html>
 </html>
 `;
 
-export const AUTH_SCRIPT = `"use strict";
-(() => {
-  const $ = (id) => document.getElementById(id);
-  const show = (text) => { $("status").textContent = text; };
+/**
+ * What the unlock service (src/unlock.ts) answers in the app's place: an open page then
+ * loads again, which shows the unlock screen. It stays while that would throw away something
+ * typed, a recovery key not saved yet or a call; the error then says what happened.
+ */
+export const LOCKED_CHECK = `  const isBusy = () =>
+    ["send-body", "send-files", "recovery-input", "label"].some((id) => document.getElementById(id)?.value)
+    || ["keys-recovery", "call-incoming", "call-active"].some((id) => document.getElementById(id)?.hidden === false);
+  const leaveIfLocked = (res, data) => {
+    if (!isBusy() && res.status === 503 && (data.code === "locked" || data.code === "not_running")) location.reload();
+  };
+`;
 
+/** What the page scripts that ask for a passkey share. */
+export const PASSKEY_HELPERS = `${LOCKED_CHECK}
   async function post(path, body) {
     const res = await fetch(path, {
       method: "POST",
@@ -135,6 +145,7 @@ export const AUTH_SCRIPT = `"use strict";
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
+    leaveIfLocked(res, data);
     if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
     return data;
   }
@@ -163,7 +174,14 @@ export const AUTH_SCRIPT = `"use strict";
     };
   }
 
-  async function login() {
+`;
+
+export const AUTH_SCRIPT = `"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const show = (text) => { $("status").textContent = text; };
+
+${PASSKEY_HELPERS}  async function login() {
     show("Asking the server to start sign-in...");
     const options = await post("/api/auth/login/options");
     show("Waiting for your passkey...");

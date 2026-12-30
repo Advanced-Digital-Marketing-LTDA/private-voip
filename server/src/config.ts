@@ -1,12 +1,16 @@
-export interface Config {
+/** What identifies the app to browsers, passkeys and Android. */
+interface SiteConfig {
   readonly port: number;
-  readonly databaseUrl: string;
   /** The web app's origin, such as https://phone.example.com. Passkeys are bound to it. */
   readonly appOrigin: string;
   /** The WebAuthn relying party id: the origin's host name. */
   readonly rpID: string;
   /** SHA-256 fingerprint of the certificate the Android app is signed with, as keytool prints it. */
   readonly androidCert: string;
+}
+
+export interface Config extends SiteConfig {
+  readonly databaseUrl: string;
   /** This server's ntfy, such as https://ntfy.example.com: the Android app's pushes go through it. */
   readonly ntfyOrigin: string;
 }
@@ -55,7 +59,7 @@ function siteOrigin(env: NodeJS.ProcessEnv, name: string, example: string): URL 
   return url;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+function loadSite(env: NodeJS.ProcessEnv): SiteConfig {
   const portText = required(env, "PORT");
   if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) {
     throw new ConfigError("PORT must be a port number between 1 and 65535");
@@ -63,7 +67,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const origin = siteOrigin(env, "APP_ORIGIN", "https://phone.example.com");
   return {
     port: Number(portText),
-    databaseUrl: postgresUrl(env, "DATABASE_URL"),
     appOrigin: origin.origin,
     rpID: origin.hostname,
     androidCert: matching(
@@ -72,8 +75,33 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/,
       "the SHA-256 fingerprint keytool prints for the Android app's certificate (32 pairs of hex digits joined by colons)",
     ),
+  };
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  return {
+    ...loadSite(env),
+    databaseUrl: postgresUrl(env, "DATABASE_URL"),
     ntfyOrigin: siteOrigin(env, "NTFY_BASE_URL", "https://ntfy.example.com").origin,
   };
+}
+
+const absolutePath = (env: NodeJS.ProcessEnv, name: string): string => matching(env, name, /^\//, "an absolute path");
+
+/** Where the public halves of the passkeys are copied to, off the encrypted volume, for the unlock service. */
+export function loadPasskeysFile(env: NodeJS.ProcessEnv): string {
+  return absolutePath(env, "UNLOCK_PASSKEYS_FILE");
+}
+
+/** The unlock service runs while the encrypted volume is locked, so it needs no database and no secret. */
+export interface UnlockConfig extends SiteConfig {
+  readonly passkeysFile: string;
+  /** The Unix socket of the server's unlock helper (deploy/unlock). */
+  readonly socket: string;
+}
+
+export function loadUnlockConfig(env: NodeJS.ProcessEnv): UnlockConfig {
+  return { ...loadSite(env), passkeysFile: loadPasskeysFile(env), socket: absolutePath(env, "UNLOCK_SOCKET") };
 }
 
 /** The migration step logs in as the schema owner, never as the app's user. */

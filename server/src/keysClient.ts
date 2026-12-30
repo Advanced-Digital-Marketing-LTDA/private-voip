@@ -8,6 +8,8 @@
 // The crypto and the steps (window.PrivateVoipKeys) take the API and the key store as
 // arguments, so the tests run this same script in node:vm against a real server.
 
+import { LOCKED_CHECK } from "./pages.js";
+
 export const KEYS_SCRIPT = `"use strict";
 (() => {
   const subtle = crypto.subtle;
@@ -263,7 +265,7 @@ export const KEYS_SCRIPT = `"use strict";
   const $ = (id) => document.getElementById(id);
   const show = (id, on) => { $(id).hidden = !on; };
   const say = (text) => { $("keys-error").textContent = text; };
-
+${LOCKED_CHECK}
   async function call(method, path, body) {
     const res = await fetch(path, {
       method,
@@ -272,6 +274,7 @@ export const KEYS_SCRIPT = `"use strict";
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
+    leaveIfLocked(res, data);
     if (!res.ok) throw new Error(data.error ?? "Request failed (" + res.status + ")");
     return data;
   }
