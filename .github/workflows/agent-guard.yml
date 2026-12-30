@@ -1,0 +1,40 @@
+# agent-guard (https://github.com/RavenRepo/agent-guard, Apache-2.0) judges each pull request's diff.
+# pull_request_target runs this file from the base branch, so a pull request can't change the check that judges it.
+# The pull request's files are only read, never run.
+name: agent-guard
+on:
+  pull_request_target:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request (read only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: pr
+          # Fork pull requests too: the files are only read.
+          allow-unsafe-pr-checkout: true
+      - name: Check out agent-guard v0.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RavenRepo/agent-guard
+          ref: 5c9f7b4b6287c720b805b8985780e0e1dba92e2f
+          persist-credentials: false
+          path: agent-guard
+      - name: Scan the diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          # Read .gitattributes from the base, so a pull request can't mark its own files as not diffable.
+          GIT_ATTR_SOURCE: ${{ github.event.pull_request.base.sha }}
+          # Keep non-ASCII file names unquoted, so their lines are scanned.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.quotePath
+          GIT_CONFIG_VALUE_0: "false"
+        run: python3 -I agent-guard/bin/agent-guard scan "$BASE" --repo pr
