@@ -102,11 +102,11 @@ Install it after the reminder, before the deploy that adds `unlock`:
 
 1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`. In the resource's settings, turn off **Escape special characters in labels**: while it's on, the unlock screen's route is the text `${APP_HOST}` instead of the host name, and the address shows "Site not available" while the app is down.
 2. Coolify → Keys & Tokens → new token with **deploy** only, limited to this resource.
-3. On the server, as root. Only the `deploy` folder is needed, and it can be deleted after step 4:
+3. On the server, as root. Only the `deploy` folder is needed, and it can be deleted after step 4. `COMMIT` is the full id of the commit on `main` that you deploy, so the server gets the same version as the app:
 
    ```sh
    mkdir /root/voip-setup && cd /root/voip-setup
-   curl -fsSL https://github.com/Advanced-Digital-Marketing-LTDA/private-voip/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 --wildcards '*/deploy'
+   curl -fsSL https://github.com/Advanced-Digital-Marketing-LTDA/private-voip/archive/COMMIT.tar.gz | tar xz --strip-components=1 --wildcards '*/deploy'
    sh deploy/unlock/install.sh https://APP_HOST https://COOLIFY_HOST RESOURCE_UUID    # asks for the token, hidden
    ```
 
