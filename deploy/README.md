@@ -38,7 +38,24 @@ The passphrase isn't stored on the server. After every server restart, open the 
 In a terminal it works too. Then restart the app in Coolify, or press **Start the phone app** on the unlock screen:
 
 ```sh
-sh deploy/luks/unlock.sh
+sh /usr/local/lib/private-voip/unlock.sh    # as root, from any folder; the unlock helper below installs it
+```
+
+Before the unlock helper is installed, run `sh deploy/luks/unlock.sh` in a copy of this repo, or open the volume by hand, as root:
+
+1. `mountpoint /srv/private-voip`. If it says `is a mountpoint`, the volume is already open: go to step 4.
+2. `cryptsetup open /var/lib/private-voip/volume.luks private-voip`. It asks for the passphrase; after a wrong one, run it again. `private-voip already exists` means it's open but not mounted: go on. Stop at any other error.
+3. `mount /dev/mapper/private-voip /srv/private-voip`. If this fails, lock the volume again with `cryptsetup close private-voip` and stop.
+4. `ls /srv/private-voip/.private-voip-encrypted`. Restart the app only if this prints the path.
+
+If the app's address shows "Site not available" instead of the unlock screen, unlock in a terminal as above, then look for the reason. These four commands only read, and print neither the passphrase nor the token:
+
+```sh
+uptime -s                                              # when the server last started
+systemctl is-active private-voip-unlock.socket         # active; if not, follow the unlock helper's steps below
+docker ps --filter volume=/var/lib/private-voip-unlock --format '{{.Names}} {{.Status}}'    # one running container; if there's none, its log in Coolify says why
+# Host(`APP_HOST`), with the app's host name; if it shows a $, follow step 1 of the unlock helper below and redeploy
+docker ps -q --filter volume=/var/lib/private-voip-unlock | xargs -r docker inspect -f '{{index .Config.Labels "traefik.http.routers.private-voip-unlock.rule"}}'
 ```
 
 Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered). The unlock reminder below pushes to your phone 5 minutes after boot and every 4 hours until the volume is unlocked.
@@ -83,11 +100,13 @@ A systemd socket, `/var/lib/private-voip-unlock/socket`, which only the `unlock`
 
 Install it after the reminder, before the deploy that adds `unlock`:
 
-1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`.
+1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`. In the resource's settings, turn off **Escape special characters in labels**: while it's on, the unlock screen's route is the text `${APP_HOST}` instead of the host name, and the address shows "Site not available" while the app is down.
 2. Coolify → Keys & Tokens → new token with **deploy** only, limited to this resource.
-3. On the server, as root, in this repo:
+3. On the server, as root. Only the `deploy` folder is needed, and it can be deleted after step 4. `COMMIT` is the full id of the commit on `main` that you deploy, so the server gets the same version as the app:
 
    ```sh
+   mkdir /root/voip-setup && cd /root/voip-setup
+   curl -fsSL https://github.com/Advanced-Digital-Marketing-LTDA/private-voip/archive/COMMIT.tar.gz | tar xz --strip-components=1 --wildcards '*/deploy'
    sh deploy/unlock/install.sh https://APP_HOST https://COOLIFY_HOST RESOURCE_UUID    # asks for the token, hidden
    ```
 
