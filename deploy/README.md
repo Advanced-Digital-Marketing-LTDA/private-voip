@@ -41,7 +41,7 @@ In a terminal it works too. Then restart the app in Coolify, or press **Start th
 sh deploy/luks/unlock.sh               # in this repo; `cannot open` means you're in another folder
 ```
 
-Without a copy of the repo on the server, these do the same, as root:
+Without a copy of the repo on the server, open it by hand, as root:
 
 ```sh
 cryptsetup open /var/lib/private-voip/volume.luks private-voip    # asks for the passphrase
@@ -49,15 +49,15 @@ mount /dev/mapper/private-voip /srv/private-voip
 ls /srv/private-voip/.private-voip-encrypted
 ```
 
-If `cryptsetup` says that `private-voip already exists`, the volume is already open: go on with `mount`. Restart the app only if `ls` prints the path. `No such file` means the encrypted volume isn't mounted there.
+If `cryptsetup` says that `private-voip already exists`, the volume is already open: go on with `mount`. Restart the app only if `ls` prints the path. If `mount` fails or `ls` says `No such file`, lock the volume again, which `unlock.sh` does by itself: `umount /srv/private-voip` if it's mounted, then `cryptsetup close private-voip`.
 
-If the app's address shows "Site not available" instead of the unlock screen, unlock in a terminal as above, then look for the reason. These only read, and print neither the passphrase nor the token:
+If the app's address shows "Site not available" instead of the unlock screen, unlock in a terminal as above, then look for the reason. These four commands only read, and print neither the passphrase nor the token:
 
 ```sh
 uptime -s                                              # when the server last started
-systemctl is-active private-voip-unlock.socket         # active; if not, run deploy/unlock/install.sh (below)
-docker ps -a --filter volume=/var/lib/private-voip-unlock --format '{{.Names}} {{.Status}}'    # one container, Up
-# Host(`APP_HOST`), with the app's host name; if it's empty or shows a $, run deploy/unlock/check.sh, which says what to fix
+systemctl is-active private-voip-unlock.socket         # active; if not, follow the unlock helper's steps below
+docker ps -a --filter volume=/var/lib/private-voip-unlock --format '{{.Names}} {{.Status}}'    # one container, Up; if not, redeploy
+# Host(`APP_HOST`), with the app's host name; if it shows a $, follow step 1 of the unlock helper below and redeploy
 docker ps -aq --filter volume=/var/lib/private-voip-unlock | xargs -r docker inspect -f '{{index .Config.Labels "traefik.http.routers.private-voip-unlock.rule"}}'
 ```
 
