@@ -26,7 +26,8 @@ FROM server AS unlock
 ARG APP_HOST
 ARG COOLIFY_RESOURCE_UUID
 RUN : "${APP_HOST:?is blank: set it in Coolify, available during build}" \
-      "${COOLIFY_RESOURCE_UUID:?is blank: Coolify gives it to the build}"
+      "${COOLIFY_RESOURCE_UUID:?is blank: Coolify gives it to the build}"; \
+    case "$APP_HOST" in *[!A-Za-z0-9.-]*) echo "APP_HOST is '$APP_HOST': set only the host name in Coolify, without https://" >&2; exit 1;; esac
 LABEL traefik.docker.network="$COOLIFY_RESOURCE_UUID" \
       traefik.http.routers.private-voip-unlock.rule="Host(`$APP_HOST`)"
 CMD ["node", "dist/src/bin/unlock.js"]

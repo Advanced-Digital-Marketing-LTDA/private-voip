@@ -20,7 +20,9 @@ rule=$(label traefik.http.routers.private-voip-unlock.rule)
   fail "the unlock container's route is $rule, not Host(\`$host\`). Check APP_HOST in Coolify, then redeploy."
 network=$(label traefik.docker.network)
 [ -n "$network" ] || fail "the unlock container doesn't name the proxy's network"
-docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$id" | grep -Fqx "$network" ||
+networks=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$id") ||
+  fail "can't read the unlock container's networks"
+printf '%s\n' "$networks" | grep -Fqx "$network" ||
   fail "the unlock container isn't on the proxy's network '$network'"
 
 # Asks the container as the app would: it needs the helper for the state and the copied passkeys for a question.
