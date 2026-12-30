@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
@@ -9,6 +10,8 @@ test.describe.configure({ mode: "serial" });
 const PASSPHRASE = env("UNLOCK_PASSPHRASE");
 const root = (...command: string[]) => execFileSync("/usr/bin/sudo", command, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 const restartServer = (...args: string[]) => root(fileURLToPath(new URL("restart.sh", import.meta.url)), ...args);
+const checkScript = fileURLToPath(new URL("../../deploy/unlock/check.sh", import.meta.url));
+const resource = env("E2E_APP_CONTAINER").replace(/-app-1$/, "");
 const isMounted = () => readFileSync("/proc/mounts", "utf8").includes(" /srv/private-voip ");
 
 let phone: Device;
@@ -43,10 +46,52 @@ test("while the app runs, its address is the app's, and the server says it's rea
   const { page } = phone;
   await enroll(page, "Phone");
   await expectApp(page);
-  const check = fileURLToPath(new URL("../../deploy/unlock/check.sh", import.meta.url));
-  expect(root("sh", check)).toContain("ready: the volume is open, and 1 passkey(s)");
+  expect(root("sh", checkScript)).toContain("ready: the volume is open, and 1 passkey(s)");
   // A route for another address would leave the app's address dead after a restart.
-  expect(() => root("sh", "-c", `sed s/phone/other/ /etc/private-voip/unlock.env > /opt/unlock-e2e/other.env && ENV_FILE=/opt/unlock-e2e/other.env sh ${check}`)).toThrow(/NOT READY: the unlock container's route is/);
+  expect(() => root("sh", "-c", `sed s/phone/other/ /etc/private-voip/unlock.env > /opt/unlock-e2e/other.env && ENV_FILE=/opt/unlock-e2e/other.env sh ${checkScript}`)).toThrow(/NOT READY: the unlock container's route is/);
+});
+
+test("the server isn't ready while the proxy can't reach the unlock container, or Docker can't say", () => {
+  const unlock = `${resource}-unlock-1`;
+  const other = `x${randomBytes(6).toString("hex")}`;
+  const cases = [
+    { label: "", network: resource, reason: "doesn't name the proxy's network" },
+    { label: other, network: resource, reason: `isn't on the proxy's network '${other}'` },
+    { label: resource, network: "bridge", reason: `isn't on the proxy's network '${resource}'` },
+  ];
+  root("docker", "stop", unlock);
+  try {
+    for (const { label, network, reason } of cases) {
+      const id = root("docker", "run", "-d", "--network", network, "--label", `traefik.docker.network=${label}`,
+        "-v", "/var/lib/private-voip-unlock:/run/voip-unlock:ro", `${resource}-unlock`, "sleep", "600").trim();
+      try {
+        expect(() => root("sh", checkScript), `label "${label}" on ${network}`).toThrow(`NOT READY: the unlock container ${reason}`);
+      } finally {
+        root("docker", "rm", "-f", id);
+      }
+    }
+  } finally {
+    root("docker", "start", unlock);
+  }
+  // Docker answers everything but the question about networks: that isn't a wrong network.
+  root("sh", "-c", `mkdir -p /opt/unlock-e2e/broken && printf '#!/bin/sh\ncase "$*" in *NetworkSettings*) exit 1;; esac\nexec %s "$@"\n' "$(command -v docker)" > /opt/unlock-e2e/broken/docker && chmod 755 /opt/unlock-e2e/broken/docker`);
+  expect(() => root("sh", "-c", `PATH=/opt/unlock-e2e/broken:$PATH sh ${checkScript}`)).toThrow(/NOT READY: can't read the unlock container's networks/);
+});
+
+test("the unlock image is built only for a host name, and routes that one", () => {
+  const server = fileURLToPath(new URL("../../server", import.meta.url));
+  const build = (output: "--quiet" | "--progress=plain", host: string, uuid = resource) =>
+    root("docker", "build", output, "--target", "unlock", "--build-arg", `APP_HOST=${host}`, "--build-arg", `COOLIFY_RESOURCE_UUID=${uuid}`, server).trim();
+  const host = `${randomBytes(4).toString("hex")}-a.example.com`;
+  const rule = root("docker", "inspect", "-f", '{{index .Config.Labels "traefik.http.routers.private-voip-unlock.rule"}}', build("--quiet", host));
+  expect(rule.trim()).toBe(`Host(\`${host}\`)`);
+  expect(() => build("--progress=plain", host, ""), "no resource").toThrow("COOLIFY_RESOURCE_UUID: is blank");
+  expect(() => build("--progress=plain", ""), "no host").toThrow("APP_HOST: is blank");
+  for (const extra of ["https://", "/", ":443", "`", "$", " ", ",", "_"]) {
+    const at = randomInt(host.length + 1);
+    const wrong = host.slice(0, at) + extra + host.slice(at);
+    expect(() => build("--progress=plain", wrong), wrong).toThrow(`APP_HOST is '${wrong}'`);
+  }
 });
 
 test("after a restart the app's address asks for the passphrase, a wrong one opens nothing, and the right one brings the app back", async () => {
