@@ -38,7 +38,27 @@ The passphrase isn't stored on the server. After every server restart, open the 
 In a terminal it works too. Then restart the app in Coolify, or press **Start the phone app** on the unlock screen:
 
 ```sh
-sh deploy/luks/unlock.sh
+sh deploy/luks/unlock.sh               # in this repo; `cannot open` means you're in another folder
+```
+
+Without a copy of the repo on the server, these do the same, as root:
+
+```sh
+cryptsetup open /var/lib/private-voip/volume.luks private-voip    # asks for the passphrase
+mount /dev/mapper/private-voip /srv/private-voip
+ls /srv/private-voip/.private-voip-encrypted
+```
+
+If `cryptsetup` says that `private-voip already exists`, the volume is already open: go on with `mount`. Restart the app only if `ls` prints the path. `No such file` means the encrypted volume isn't mounted there.
+
+If the app's address shows "Site not available" instead of the unlock screen, unlock in a terminal as above, then look for the reason. These only read, and print neither the passphrase nor the token:
+
+```sh
+uptime -s                                              # when the server last started
+systemctl is-active private-voip-unlock.socket         # active; if not, run deploy/unlock/install.sh (below)
+docker ps -a --filter volume=/var/lib/private-voip-unlock --format '{{.Names}} {{.Status}}'    # one container, Up
+# Host(`APP_HOST`), with the app's host name; if it's empty or shows a $, run deploy/unlock/check.sh, which says what to fix
+docker ps -aq --filter volume=/var/lib/private-voip-unlock | xargs -r docker inspect -f '{{index .Config.Labels "traefik.http.routers.private-voip-unlock.rule"}}'
 ```
 
 Until then the phone app is down (texts missed meanwhile are pulled from Twilio later, PHONE-5; calls aren't answered). The unlock reminder below pushes to your phone 5 minutes after boot and every 4 hours until the volume is unlocked.
