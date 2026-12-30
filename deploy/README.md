@@ -54,7 +54,7 @@ If the app's address shows "Site not available" instead of the unlock screen, un
 uptime -s                                              # when the server last started
 systemctl is-active private-voip-unlock.socket         # active; if not, follow the unlock helper's steps below
 docker ps --filter volume=/var/lib/private-voip-unlock --format '{{.Names}} {{.Status}}'    # one running container; if there's none, its log in Coolify says why
-# Host(`APP_HOST`), with the app's host name; if it shows a $, follow step 1 of the unlock helper below and redeploy
+# Host(`APP_HOST`), with the app's host name; if not, correct APP_HOST in Coolify and redeploy
 docker ps -q --filter volume=/var/lib/private-voip-unlock | xargs -r docker inspect -f '{{index .Config.Labels "traefik.http.routers.private-voip-unlock.rule"}}'
 ```
 
@@ -100,7 +100,7 @@ A systemd socket, `/var/lib/private-voip-unlock/socket`, which only the `unlock`
 
 Install it after the reminder, before the deploy that adds `unlock`:
 
-1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`. In the resource's settings, turn off **Escape special characters in labels**: while it's on, the unlock screen's route is the text `${APP_HOST}` instead of the host name, and the address shows "Site not available" while the app is down.
+1. Coolify → this resource → Environment Variables: add `APP_HOST`, the app's host name without `https://`, available during build. The build puts it into the unlock screen's route, and fails without it.
 2. Coolify → Keys & Tokens → new token with **deploy** only, limited to this resource.
 3. On the server, as root. Only the `deploy` folder is needed, and it can be deleted after step 4. `COMMIT` is the full id of the commit on `main` that you deploy, so the server gets the same version as the app:
 

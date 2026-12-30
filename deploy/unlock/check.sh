@@ -17,8 +17,9 @@ id=$(docker ps -q --filter "volume=/var/lib/private-voip-unlock")
 label() { docker inspect -f "{{index .Config.Labels \"$1\"}}" "$id"; }
 rule=$(label traefik.http.routers.private-voip-unlock.rule)
 [ "$rule" = "Host(\`$host\`)" ] ||
-  fail "the unlock container's route is $rule, not Host(\`$host\`). Check APP_HOST in Coolify; if the route shows a \$, turn off 'Escape special characters in labels' for this app and redeploy."
+  fail "the unlock container's route is $rule, not Host(\`$host\`). Check APP_HOST in Coolify, then redeploy."
 network=$(label traefik.docker.network)
+[ -n "$network" ] || fail "the unlock container doesn't name the proxy's network"
 docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$id" | grep -Fqx "$network" ||
   fail "the unlock container isn't on the proxy's network '$network'"
 
