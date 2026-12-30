@@ -16,7 +16,13 @@ private-voip is a private phone app for one person: texts and calls on a Twilio 
 
 ## Testing
 
-Test core mechanics, not scenarios. Test each mechanic in isolation with invariants (rules that always hold) and metamorphic properties (change one input, check the direction of the result) over generated inputs. Never assert on one named scenario, date, seed or exact outcome. Every test must fail when its mechanic is broken.
+Test core behavior, not examples.
+
+- Test each function or feature on its own, over many generated inputs.
+- Check invariants (rules that must always hold) and metamorphic properties (change one input, check that the result moves the right way).
+- Never tie a test to one specific example, record, date, seed or exact output.
+- Every test must fail when the behavior it covers is broken.
+- Write a few tests that cover a behavior, not many that each cover one case.
 
 Required for every change, and run in CI on every pull request that changes more than Markdown:
 
