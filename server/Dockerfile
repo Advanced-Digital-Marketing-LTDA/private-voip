@@ -6,7 +6,7 @@ COPY src src
 COPY test test
 RUN node_modules/.bin/tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts
 
-FROM node:26-slim
+FROM node:26-slim AS server
 ENV NODE_ENV=production
 WORKDIR /app
 # npm is not used at runtime. Without -f, the build fails if a new base image moves it.
@@ -19,4 +19,18 @@ RUN install -d -o node -g node -m 700 /var/lib/voip-unlock
 ENV UNLOCK_PASSKEYS_FILE=/var/lib/voip-unlock/passkeys.json
 USER node
 EXPOSE 3000
+
+# The unlock screen, with the two proxy labels that need a variable. In docker-compose.yml Coolify
+# escapes each $ in a label unless a setting of the resource is off, and the variable stays unfilled.
+FROM server AS unlock
+ARG APP_HOST
+ARG COOLIFY_RESOURCE_UUID
+RUN : "${APP_HOST:?is blank: set it in Coolify, available during build}" \
+      "${COOLIFY_RESOURCE_UUID:?is blank: Coolify gives it to the build}"
+LABEL traefik.docker.network="$COOLIFY_RESOURCE_UUID" \
+      traefik.http.routers.private-voip-unlock.rule="Host(`$APP_HOST`)"
+CMD ["node", "dist/src/bin/unlock.js"]
+
+# Last, so it's what a build without a target makes.
+FROM server
 CMD ["node", "dist/src/main.js"]

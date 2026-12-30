@@ -45,9 +45,10 @@ update-ca-certificates
 install -m 755 deploy/reminder/unlock-reminder.sh /usr/local/sbin/private-voip-unlock-reminder
 sh deploy/unlock/install.sh "https://$APP_HOST" https://localhost:8443 "$UUID" <<< "$TOKEN"
 
-# docker-compose.yml as Coolify deploys it: without Coolify's own key, with its network, and
-# with the labels it gives the app for its domain (as seen on the live server).
-sed '/exclude_from_hc:/d' docker-compose.yml > "$WORK/docker-compose.yml"
+# docker-compose.yml as Coolify deploys it: without Coolify's own key, with each $ in a label
+# doubled (its default, which keeps Docker Compose from filling in variables there), with its
+# network, and with the labels it gives the app for its domain (as seen on the live server).
+sed -e '/exclude_from_hc:/d' -e '/^ *- traefik\./s/\$/$$/g' docker-compose.yml > "$WORK/docker-compose.yml"
 route=https-0-$UUID-app-d2a5
 cat > "$WORK/coolify.yml" <<YAML
 services:

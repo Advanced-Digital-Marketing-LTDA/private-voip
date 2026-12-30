@@ -116,8 +116,12 @@ services:
   # The unlock screen. It can only ask the server's unlock helper (deploy/unlock) through that
   # helper's socket: it has no Docker access, no database, no secret and no encrypted data.
   unlock:
-    build: ./server
-    command: ["node", "dist/src/bin/unlock.js"]
+    build:
+      context: ./server
+      target: unlock
+      args:
+        APP_HOST: ${APP_HOST}
+        COOLIFY_RESOURCE_UUID: ${COOLIFY_RESOURCE_UUID}
     restart: unless-stopped
     environment:
       PORT: "3000"
@@ -140,11 +144,10 @@ services:
     # The app's own address, below the app's route (Traefik ranks that by its rule's length) and
     # above a catch-all of the proxy's: Traefik drops the app's route while the app
     # is stopped, and only then does this one get the requests. It names this app's host only.
+    # The route's rule and the proxy's network are labels of the image (server/Dockerfile).
     labels:
       - traefik.enable=true
-      - traefik.docker.network=${COOLIFY_RESOURCE_UUID}
       - traefik.http.routers.private-voip-unlock.entryPoints=https
-      - traefik.http.routers.private-voip-unlock.rule=Host(`${APP_HOST}`)
       - traefik.http.routers.private-voip-unlock.priority=10
       - traefik.http.routers.private-voip-unlock.tls=true
       - traefik.http.routers.private-voip-unlock.tls.certresolver=letsencrypt
